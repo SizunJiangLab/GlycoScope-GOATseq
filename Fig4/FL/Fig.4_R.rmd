@@ -12,7 +12,7 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r}
-combined_df_6 <- read_csv("/mnt/nfs/home/stephanieyiu/glycoscope/Manuscipt/Tidied_codes/Fig4/Fig4_df.csv")
+combined_df_6 <- read_csv("/.../Fig4/Fig4_df.csv")
 ```
 
 =====Fig 4H=====
