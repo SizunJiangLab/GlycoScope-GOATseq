@@ -16,6 +16,7 @@ The table below lists the code used to reproduce the analysis for each figure in
 | Fig. 5 | [what it shows] | `scripts/fig5.R` |
 | Fig. 6 | [what it shows] | `scripts/fig6.R` |
 ### Data Availability 
+The code in this repository is designed to analyze the GOAT-seq data (Figures 1–3) and the GlycoScope data (Figures 4–6). All GOAT-seq sequencing data are available in the Gene Expression Omnibus under accession GSE[xxxxxx]. The GlycoScope raw imaging data are available in Zenodo (https://doi.org/10.5281/zenodo.22937552). The extracted single-cell pixel intensities generated from these images are provided as CSV files in this repository, as described in the table above.
 ## Contributors
 - Stephanie Pei Tung Yiu
 - Ankit Basak
