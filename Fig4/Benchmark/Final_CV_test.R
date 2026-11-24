@@ -9,13 +9,13 @@ library(readr)
 library(presto)
 library(svglite)
 
-source("/mnt/nfs/home/stephanieyiu/glycoscope/src/benchmarkCV/Final_test_helper.R")
+source("/.../Final_test_helper.R")
 
 
 data_type <- "MESMER"
 
-data_folder <- "/mnt/nfs/home/stephanieyiu/glycoscope/020725_benchmarkCV/dataScaleSize/T2_clean/"
-out_folder <- "/mnt/nfs/home/stephanieyiu/glycoscope/020725_benchmarkCV/CV_output/T2_clean/"
+data_folder <- "/.../T2_clean/"
+out_folder <- "/.../CV_output/T2_clean/"
 input_filenames <- c("clean_T2_Ab_dataScaleSize.csv", "clean_T2_both_dataScaleSize.csv", "clean_T2_lectin_dataScaleSize.csv")
 input_note <- c("Ab", "Both","Lectin")
 pairs <- list(
