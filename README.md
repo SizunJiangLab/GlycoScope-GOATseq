@@ -7,12 +7,12 @@ The codes and data in this repository are released to the academic community for
 ### Codes per figure
 The table below lists the code used to reproduce the analysis for each figure in the manuscript.
 
-| Figure | Description | Script |
+| Figure | Description & Dataset | Script |
 |---|---|---|
 | Fig. 1 | [what it shows] | `scripts/fig1.R` |
 | Fig. 2 | [what it shows] | `scripts/fig2.R` |
 | Fig. 3 | [what it shows] | `scripts/fig3.R` |
-| Fig. 4 | [what it shows] | `scripts/fig4.R` |
+| **Fig. 4** | - Benchmarking of GlycoScope in FFPE tonsil tissues (4A-C) <br>&emsp; -xxxxxx <br> - Application of GlycoScope to FFPE follicular lymphoma TMA (4D-K)| `scripts/fig4.R` |
 | Fig. 5 | [what it shows] | `scripts/fig5.R` |
 | Fig. 6 | [what it shows] | `scripts/fig6.R` |
 ### Data Availability 
