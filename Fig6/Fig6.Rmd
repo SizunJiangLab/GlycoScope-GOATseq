@@ -1,0 +1,646 @@
+---
+title: "GlycoScope_Fig.6"
+author: "Steph"
+date: "2026-06-12"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(tidyverse)
+library(ComplexHeatmap)
+library(purrr)
+library(Rcpp)
+library(dplyr)
+library(readr)
+library(stringr)
+library(fs)
+```
+
+```{r}
+final_exomics_df <- read_csv("/.../final_exomics_df_withfollicle_20260802.csv")
+```
+
+
+-------------------------------------
+#SFig8B - Gal8L expression in B cells
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(ggbeeswarm)
+
+# List of markers
+markers <- c("DCSIGN_norm", "MBL_norm", "Siglec7_norm", "Siglec9_norm",
+             "MGL_norm", "Galectin8_norm", "Siglec15_norm", "Galectin9_norm",
+             "DCSIGN","MBL", "Siglec7", "Siglec9",
+             "MGL", "Galectin8", "Siglec15", "Galectin9", "CD209","TIM3","Tox","LAG3","CD57","TCF17","CD39","PDL1", "CD209_norm","TIM3_norm","Tox_norm","LAG3_norm","CD57_norm","TCF17_norm","CD39_norm","PDL1_norm")
+
+# Step 1: Calculate mean per core, annotation, and disease_state
+exomics_summary <- final_exomics_df %>%
+  group_by(TMA_core, Annotation, disease_state) %>%
+  summarise(across(all_of(markers),
+                   ~ mean(.x[.x > 0], na.rm = TRUE),
+                   .names = "{.col}"),
+            .groups = "drop")
+
+
+# Step 2: Reshape to long format for plotting
+exomics_long <- exomics_summary %>%
+  pivot_longer(
+    cols = all_of(markers),
+    names_to = "Marker",
+    values_to = "MeanExpression"
+  )
+
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(ggbeeswarm)
+
+# Filter for DCSIGN and selected B cells
+df_plot <- exomics_long %>%
+  filter(Marker == "Galectin8",
+         Annotation %in% c("Follicle","Tumor")) %>% #change to Mantle for the plot on the right
+  group_by(disease_state, TMA_core) %>% 
+  summarise(MeanExpression = mean(MeanExpression, na.rm = TRUE), .groups = "drop") %>%
+  mutate(disease_state = factor(disease_state, levels = c("FH", "FL")))
+
+# Plot
+ggplot(df_plot, aes(x = disease_state, y = MeanExpression, fill = disease_state)) +
+  geom_violin(trim = FALSE, alpha = 0.3, width = 0.8, scale = "width") +
+  geom_boxplot(width = 0.2, outlier.shape = NA, alpha = 0.5) +
+  geom_quasirandom(color = "black", size = 2, alpha = 0.8, width = 0.2) +
+  coord_cartesian(ylim = c(-0.005, 0.04)) +
+  scale_fill_manual(values = c("FH" = "#3974b7", "FL" = "#c8345d")) +
+  theme_minimal(base_size = 14) +
+  labs(
+    title = "Mean Expression of Galectin8 (Mantle) cells per Core",
+    x = "Disease State", y = "Mean Expression"
+  ) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "none",
+    panel.grid = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 0.8),
+    axis.ticks = element_line(color = "black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.line = element_line(color = "black")
+  )
+
+```
+
+```{r}
+# Compare FH vs FL
+fh_fl <- wilcox.test(
+  Galectin8~ disease_state,
+  data = exomics_summary %>%
+    filter(disease_state %in% c("FH", "FL"),
+           Annotation %in% c("Mantle"))
+)
+print(fh_fl)
+
+```
+
+
+
+
+
+-----------------------------------------------
+#Fig.6C - Distribution of Galectin8L expression
+```{r}
+library(ggplot2)
+
+# Compute median
+median_val <- median(
+  final_exomics_df$Galectin8[final_exomics_df$Bannotation %in% c("Center", "Mantle")],
+  na.rm = TRUE
+)
+
+# Data for filtering
+df_sub <- final_exomics_df %>%
+  filter(Bannotation %in% c("Center", "Mantle"), !is.na(Galectin8))
+
+# Plot
+ggplot(df_sub, aes(x = Galectin8)) +
+  # Background shading: below median
+  annotate("rect", xmin = -Inf, xmax = median_val, ymin = -Inf, ymax = Inf,
+           fill = "#1ABC9C", alpha = 0.5) +
+  # Background shading: above median
+  annotate("rect", xmin = median_val, xmax = Inf, ymin = -Inf, ymax = Inf,
+           fill = "#F39C12", alpha = 0.5) +
+  # Histogram
+  geom_histogram(bins = 50, fill = "white", color = "black", alpha = 0.7) +
+  # Median line
+  geom_vline(xintercept = median_val,
+             color = "red", linetype = "dashed", size = 1) +
+  labs(
+    title = "Distribution of Galectin8 Expression in Center + Mantle",
+    x = "Galectin8 Expression",
+    y = "Cell Count"
+  ) +
+  scale_x_continuous(limits = c(-0.01, 0.2)) +
+  theme_minimal(base_size = 14) +
+  theme(
+    panel.grid = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 0.8),
+    axis.ticks = element_line(color = "black"),
+    axis.line = element_line(color = "black")
+  )
+
+```
+
+
+
+
+
+-----------------------------------------------------------
+#Fig6D - Stratification of Gal8Lhigh and Gal8Llow follicles
+```{r}
+# Global mean across Mantle + Center B cells
+global_median <- final_exomics_df %>%
+  filter(Bannotation %in% c("Center", "Mantle")) %>%
+  summarise(median_Galectin8 = median(Galectin8, na.rm = TRUE)) %>%
+  pull(median_Galectin8)
+
+global_median
+
+```
+
+```{r}
+core_summary <- final_exomics_df%>%
+  filter(Bannotation %in% c("Center", "Mantle")) %>%
+  group_by(TMA_core, disease_state) %>%
+  summarise(median_Galectin8 = median(Galectin8, na.rm = TRUE), .groups = "drop") %>%
+  mutate(above_global_median = median_Galectin8 >= global_median)
+
+```
+
+```{r}
+core_summary <- core_summary %>%
+  filter(disease_state %in% c("FH", "FL")) %>%
+  group_by(disease_state) %>%
+  mutate(TMA_core = factor(TMA_core)) %>%   # only levels present in this facet
+  ungroup()
+
+ggplot(core_summary, aes(x = TMA_core, y = median_Galectin8, color = above_global_median)) +
+  geom_point(size = 3) +
+  facet_wrap(~ disease_state, scales = "free_x") +  # x-axis now per facet
+  geom_hline(yintercept = global_median, color = "red", linetype = "dashed") +
+  scale_color_manual(values = c("#1ABC9C", "#F39C12")) +
+  labs(
+    title = "Mean Galectin8 in Mantle+Center B Cells per Core",
+    y = "Mean Galectin8", x = "Core"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    panel.grid = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 0.8),
+    axis.ticks = element_line(color = "black"),
+    axis.line = element_line(color = "black")
+  )
+
+```
+
+
+=================
+#Validation of transcripts findings (Fig.6I-M/SFig.8G-J)
+```{r}
+library(dplyr)
+
+follicle_fl_df <- final_exomics_df %>%
+  filter(disease_state == "FL", location == "follicle", !is.na(Gal8_group))
+
+# Quick check
+nrow(follicle_fl_df)
+table(follicle_fl_df$Gal8_group, useNA = "always")
+```
+
+-------------------------------------------------------
+#Fig.6I/SFig.8G - Galectin-8L intensity across follicle
+```{r}
+library(dplyr)
+library(ggplot2)
+
+# ============================================================
+# STEP 1: Get list of all cores
+# ============================================================
+all_cores <- unique(final_exomics_df$TMA_core)
+
+# ============================================================
+# STEP 2: Loop through each core, build and save its own plot
+# ============================================================
+output_dir <- "/.../galectin8_core_maps/"
+dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
+
+for (current_core in all_cores) {
+  
+  cat("Processing", current_core, "...\n")
+  
+  # Whole core in grey for background context
+  core_df_full <- final_exomics_df %>% filter(TMA_core == current_core)
+  
+  # B cells within follicles, colored by Galectin8 - normalized PER CORE
+  bcells_only <- final_exomics_df %>%
+    filter(TMA_core == current_core, 
+           Annotation %in% c("Tumor", "Follicle", "Mantle"),
+           location == "follicle") %>%
+    mutate(Galectin8_rank = percent_rank(Galectin8))
+  
+  if (nrow(bcells_only) < 3) {
+    cat("  Skipping", current_core, "- not enough follicle B cells\n")
+    next
+  }
+  
+  p_galectin8_only <- ggplot() +
+    geom_point(data = core_df_full, aes(x = X_cent, y = Y_cent), 
+               color = "black", size = 0.1, alpha = 0.3) +
+    geom_point(data = bcells_only, aes(x = X_cent, y = Y_cent, color = Galectin8_rank), 
+               size = 0.1) +
+    scale_color_viridis_c(option = "magma") +
+    coord_fixed() + 
+    scale_y_reverse() + 
+    theme_bw(base_size = 12) +
+    labs(title = paste("Galectin8 intensity (follicle B cells) with whole-core context -", current_core),
+         color = "Galectin8\n(percentile rank)")
+  
+  print(p_galectin8_only)
+  
+  ggsave(
+    filename = paste0(output_dir, "galectin8_map_", current_core, ".pdf"),
+    plot = p_galectin8_only, width = 8, height = 6
+  )
+}
+
+cat("\nDone! All plots saved to:", output_dir, "\n")
+```
+
+
+
+
+
+---------------------------------------------------------
+#Fig.6J/SFig.8H - Mac HLA-DR expression in each follicle per core
+```{r}
+library(dplyr)
+library(ggplot2)
+
+current_core <- "FL2_12"  # match whichever core you used for the Galectin8 map
+
+# Whole core in grey for background context
+core_df_full <- final_exomics_df %>% filter(TMA_core == current_core)
+
+# M1 macrophages within follicles, colored by HLA-DR percentile rank
+m1_only <- final_exomics_df %>%
+  filter(TMA_core == current_core, 
+         Annotation == "M1",
+         location == "follicle") %>%
+  mutate(HLADR_rank = percent_rank(HLADR))
+
+# ============================================================
+# Plot: whole core in grey, follicle M1 cells colored by HLA-DR
+# ============================================================
+p_hladr_only <- ggplot() +
+  geom_point(data = core_df_full, aes(x = X_cent, y = Y_cent), 
+             color = "black", size = 0.1, alpha = 0.1) +
+  geom_point(data = m1_only, aes(x = X_cent, y = Y_cent, color = HLADR_rank), 
+             size = 1) +
+  scale_color_viridis_c(option = "magma") +
+  coord_fixed() + 
+  scale_y_reverse() + 
+  theme_bw(base_size = 12) +
+  labs(title = paste("HLA-DR intensity (M1 macrophages) with whole-core context -", current_core),
+       color = "HLA-DR\n(percentile rank)")
+
+print(p_hladr_only)
+
+ggsave(paste0("/.../hladr_map_", current_core, ".pdf"), 
+       plot = p_hladr_only, width = 8, height = 6)
+
+```
+
+
+
+
+
+---------------------------------------------------------------
+#Fig.6J - Follicle-level correlation of HLA-DR with Galectin-8L
+```{r}
+library(dplyr)
+library(ggplot2)
+library(ggpubr)
+
+# ============================================================
+# STEP 1: Compute mean Galectin8 intensity per follicle (B cells)
+# ============================================================
+galectin8_per_follicle <- follicle_fl_df %>%
+  filter(Annotation %in% c("Tumor", "Follicle", "Mantle"), !is.na(follicle_id)) %>%
+  group_by(TMA_core, follicle_id) %>%
+  summarise(mean_galectin8_follicle = mean(Galectin8, na.rm = TRUE), .groups = "drop")
+
+# ============================================================
+# STEP 2: Compute mean HLA-DR per follicle - M1 + M2 MACROPHAGES COMBINED
+# ============================================================
+hladr_mac_per_follicle <- follicle_fl_df %>%
+  filter(Annotation %in% c("M1", "M2"), !is.na(follicle_id)) %>%
+  group_by(TMA_core, follicle_id) %>%
+  summarise(mean_hladr_mac = mean(HLADR, na.rm = TRUE), .groups = "drop")
+
+# ============================================================
+# STEP 3: Join and correlate
+# ============================================================
+hladr_mac_galectin8_follicle <- hladr_mac_per_follicle %>%
+  left_join(galectin8_per_follicle, by = c("TMA_core", "follicle_id"))
+
+p_hladr_mac_galectin8_follicle <- ggplot(hladr_mac_galectin8_follicle, aes(x = mean_galectin8_follicle, y = mean_hladr_mac)) +
+  geom_point(size = 2.5, alpha = 0.7, color = "#d99393") +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linewidth = 0.5) +
+  stat_cor(method = "spearman") +
+  theme_bw(base_size = 12) +
+  labs(title = "Macrophage (M1+M2) HLA-DR vs Galectin8 (per follicle)",
+       x = "Mean Galectin8 intensity per follicle (B cells)", y = "Mean HLA-DR (M1+M2) per follicle")
+
+print(p_hladr_mac_galectin8_follicle)
+
+ggsave("/.../hladr_macrophage_perfollicle.pdf", 
+       plot = p_hladr_mac_galectin8_follicle, width = 8, height = 6)
+
+# ============================================================
+# STEP 4: Permutation test
+# ============================================================
+permutation_test_cor <- function(x, y, n_perm = 10000) {
+  complete_idx <- complete.cases(x, y)
+  x_c <- x[complete_idx]; y_c <- y[complete_idx]
+  observed_rho <- cor(x_c, y_c, method = "spearman")
+  set.seed(14)
+  perm_rhos <- replicate(n_perm, cor(x_c, sample(y_c), method = "spearman"))
+  p_perm <- mean(abs(perm_rhos) >= abs(observed_rho))
+  data.frame(observed_rho = observed_rho, p_permutation = p_perm)
+}
+
+permutation_test_cor(hladr_mac_galectin8_follicle$mean_galectin8_follicle, hladr_mac_galectin8_follicle$mean_hladr_mac)
+```
+
+
+
+
+
+-----------------------------------------------------------------------
+#Fig.6L - Correlation of HLA-DR in Mac 20um of tumor B cell Galectin-8L
+```{r}
+library(dplyr)
+library(purrr)
+library(ggplot2)
+library(ggpubr)
+library(lme4)
+library(lmerTest)
+
+# ============================================================
+# Function: for each B cell, compute mean HLA-DR of M1+M2 macrophages
+# within 20 microns (40 pixels)
+# ============================================================
+compute_local_hladr_macrophage <- function(core, foll_id, radius_pixels = 40) {
+  foll_df <- follicle_fl_df %>% filter(TMA_core == core, follicle_id == foll_id)
+  bcells <- foll_df %>% filter(Annotation %in% c("Tumor", "Follicle", "Mantle"))
+  mac_cells <- foll_df %>% filter(Annotation %in% c("M1", "M2"))
+  
+  if (nrow(bcells) < 3 | nrow(mac_cells) < 3) return(NULL)
+  
+  local_hladr_per_bcell <- sapply(seq_len(nrow(bcells)), function(i) {
+    dists <- sqrt((mac_cells$X_cent - bcells$X_cent[i])^2 + (mac_cells$Y_cent - bcells$Y_cent[i])^2)
+    nearby <- mac_cells[dists <= radius_pixels, ]
+    if (nrow(nearby) == 0) return(NA_real_)
+    mean(nearby$HLADR, na.rm = TRUE)
+  })
+  
+  data.frame(
+    TMA_core = core,
+    follicle_id = foll_id,
+    bcell_galectin8 = bcells$Galectin8,
+    local_hladr = local_hladr_per_bcell
+  )
+}
+
+# ============================================================
+# Run across all follicles
+# ============================================================
+follicle_combos <- follicle_fl_df %>%
+  filter(!is.na(follicle_id)) %>%
+  distinct(TMA_core, follicle_id)
+
+local_hladr_mac_df <- map2_dfr(follicle_combos$TMA_core, follicle_combos$follicle_id, 
+                                 ~compute_local_hladr_macrophage(.x, .y, radius_pixels = 40))
+
+nrow(local_hladr_mac_df)
+cat("B cells with no macrophage neighbor within 20um:", sum(is.na(local_hladr_mac_df$local_hladr)), 
+    "out of", nrow(local_hladr_mac_df), "\n")
+
+# ============================================================
+# Aggregate per follicle (using explicit dplyr:: namespace to avoid dispatch issue)
+# ============================================================
+local_hladr_mac_follicle_summary <- local_hladr_mac_df %>%
+  group_by(TMA_core, follicle_id) %>%
+  dplyr::summarise(
+    mean_bcell_galectin8 = mean(bcell_galectin8, na.rm = TRUE),
+    mean_local_hladr = mean(local_hladr, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+nrow(local_hladr_mac_follicle_summary)
+
+# ============================================================
+# Plot
+# ============================================================
+p_local_hladr_mac <- ggplot(local_hladr_mac_follicle_summary, aes(x = mean_bcell_galectin8, y = mean_local_hladr)) +
+  geom_point(size = 2.5, alpha = 0.7, color = "#d99393") +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linewidth = 0.5) +
+  stat_cor(method = "spearman") +
+  theme_bw(base_size = 12) +
+  labs(title = "Local macrophage (M1+M2) HLA-DR (within 20\u03bcm of B cells) vs B cell Galectin8, per follicle",
+       x = "Mean B cell Galectin8", y = "Mean local macrophage HLA-DR (within 20\u03bcm)")
+
+print(p_local_hladr_mac)
+
+ggsave("/.../local_hladr_macrophage_20um.pdf", 
+       plot = p_local_hladr_mac, width = 8, height = 6)
+
+# ============================================================
+# Correlation and mixed-effects test
+# ============================================================
+cor.test(local_hladr_mac_follicle_summary$mean_bcell_galectin8, 
+          local_hladr_mac_follicle_summary$mean_local_hladr, method = "spearman")
+
+mixed_model_local_hladr_mac <- lmer(mean_local_hladr ~ mean_bcell_galectin8 + (1 | TMA_core), 
+                                      data = local_hladr_mac_follicle_summary)
+summary(mixed_model_local_hladr_mac)
+```
+
+
+
+
+
+--------------------------------------------------------------
+#SFig.8I - Follicle-level correlation of TIM-3 with Galectin-8L
+```{r}
+library(dplyr)
+library(ggplot2)
+library(ggpubr)
+library(lme4)
+library(lmerTest)
+
+# ============================================================
+# STEP 1: Mean Galectin8 per follicle (B cells)
+# ============================================================
+galectin8_per_follicle_check <- follicle_fl_df %>%
+  filter(Annotation %in% c("Tumor", "Follicle", "Mantle"), !is.na(follicle_id)) %>%
+  group_by(TMA_core, follicle_id) %>%
+  summarise(mean_galectin8_follicle = mean(Galectin8, na.rm = TRUE), .groups = "drop")
+
+# ============================================================
+# STEP 2: Mean marker level across ALL T cells (CD4T+CD8T) in follicle
+# ============================================================
+compute_overall_marker <- function(marker_col) {
+  follicle_fl_df %>%
+    filter(Annotation %in% c("CD4 T", "CD8 T"), !is.na(follicle_id)) %>%
+    group_by(TMA_core, follicle_id) %>%
+    summarise(mean_marker = mean(.data[[marker_col]], na.rm = TRUE), .groups = "drop") %>%
+    mutate(marker = marker_col)
+}
+
+markers <- c("TIM3", "LAG3", "Tox", "CD39", "CD57")
+
+all_overall_markers <- purrr::map_dfr(markers, compute_overall_marker)
+
+# ============================================================
+# STEP 3: Join with Galectin8
+# ============================================================
+all_overall_markers <- all_overall_markers %>%
+  left_join(galectin8_per_follicle_check, by = c("TMA_core", "follicle_id"))
+
+# ============================================================
+# STEP 4: Plot, faceted by marker
+# ============================================================
+p_all_overall <- ggplot(all_overall_markers, aes(x = mean_galectin8_follicle, y = mean_marker)) +
+  geom_point(size = 1.5, alpha = 0.7, color = "#d99393") +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linewidth = 0.4) +
+  stat_cor(method = "spearman", size = 3) +
+  facet_wrap(~ marker, scales = "free_y") +
+  theme_bw(base_size = 11) +
+  labs(title = "Overall follicle T cell marker level (all T cells) vs Galectin8",
+       x = "Mean Galectin8 per follicle", y = "Mean marker level (all T cells in follicle)")
+
+print(p_all_overall)
+
+ggsave("/.../tcell_markers_overall_follicle.pdf", 
+       plot = p_all_overall, width = 10, height = 7)
+
+# ============================================================
+# STEP 5: Mixed-effects models, per marker
+# ============================================================
+for (mk in markers) {
+  cat("\n===", mk, "(overall follicle) ===\n")
+  dat <- all_overall_markers %>% filter(marker == mk)
+  mod <- lmer(mean_marker ~ mean_galectin8_follicle + (1 | TMA_core), data = dat)
+  print(summary(mod))
+}
+```
+
+
+
+
+
+-------------------------------------------------------------------------
+#SFig.8J - Correlation of TIM-3 in T cell 20um of tumor B cell Galectin-8L
+```{r}
+library(dplyr)
+library(purrr)
+library(ggplot2)
+library(ggpubr)
+library(lme4)
+library(lmerTest)
+
+# ============================================================
+# Function: for each B cell, compute mean marker level of T cells (CD4T+CD8T)
+# within 20 microns (40 pixels)
+# ============================================================
+compute_local_tcell_marker <- function(core, foll_id, marker_col, radius_pixels = 40) {
+  foll_df <- follicle_fl_df %>% filter(TMA_core == core, follicle_id == foll_id)
+  bcells <- foll_df %>% filter(Annotation %in% c("Tumor", "Follicle", "Mantle"))
+  tcells <- foll_df %>% filter(Annotation %in% c("CD4 T", "CD8 T"))
+  
+  if (nrow(bcells) < 3 | nrow(tcells) < 3) return(NULL)
+  
+  local_marker_per_bcell <- sapply(seq_len(nrow(bcells)), function(i) {
+    dists <- sqrt((tcells$X_cent - bcells$X_cent[i])^2 + (tcells$Y_cent - bcells$Y_cent[i])^2)
+    nearby <- tcells[dists <= radius_pixels, ]
+    if (nrow(nearby) == 0) return(NA_real_)
+    mean(nearby[[marker_col]], na.rm = TRUE)
+  })
+  
+  data.frame(
+    TMA_core = core,
+    follicle_id = foll_id,
+    bcell_galectin8 = bcells$Galectin8,
+    local_marker = local_marker_per_bcell
+  )
+}
+
+# ============================================================
+# Run for each marker across all follicles
+# ============================================================
+follicle_combos <- follicle_fl_df %>%
+  filter(!is.na(follicle_id)) %>%
+  distinct(TMA_core, follicle_id)
+
+run_local_marker_analysis <- function(marker_col) {
+  result <- map2_dfr(follicle_combos$TMA_core, follicle_combos$follicle_id, 
+                       ~compute_local_tcell_marker(.x, .y, marker_col, radius_pixels = 40))
+  
+  result %>%
+    group_by(TMA_core, follicle_id) %>%
+    dplyr::summarise(
+      mean_bcell_galectin8 = mean(bcell_galectin8, na.rm = TRUE),
+      mean_local_marker = mean(local_marker, na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    mutate(marker = marker_col)
+}
+
+markers <- c("TIM3", "LAG3", "Tox", "CD39", "CD57")
+
+all_local_tcell_markers <- purrr::map_dfr(markers, run_local_marker_analysis)
+
+# ============================================================
+# Plot, faceted by marker
+# ============================================================
+p_local_tcell_markers <- ggplot(all_local_tcell_markers, aes(x = mean_bcell_galectin8, y = mean_local_marker)) +
+  geom_point(size = 1.5, alpha = 0.7, color = "#d99393") +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linewidth = 0.4) +
+  stat_cor(method = "spearman", size = 3) +
+  facet_wrap(~ marker, scales = "free_y") +
+  theme_bw(base_size = 11) +
+  labs(title = "Local T cell (CD4T+CD8T) marker level within 20\u03bcm of B cells vs B cell Galectin8",
+       x = "Mean B cell Galectin8", y = "Mean local T cell marker level")
+
+print(p_local_tcell_markers)
+
+ggsave("/mnt/beegfs/home/stephanieyiu/3xomics/Rplots/20260802/local_tcell_markers_20um.pdf", 
+       plot = p_local_tcell_markers, width = 10, height = 7)
+
+# ============================================================
+# Mixed-effects models, per marker
+# ============================================================
+for (mk in markers) {
+  cat("\n===", mk, "(local 20um, CD4T+CD8T) ===\n")
+  dat <- all_local_tcell_markers %>% filter(marker == mk)
+  mod <- lmer(mean_local_marker ~ mean_bcell_galectin8 + (1 | TMA_core), data = dat)
+  print(summary(mod))
+}
+```   

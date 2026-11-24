@@ -1,0 +1,143 @@
+---
+title: "Fig.4_R"
+author: "Steph"
+date: "2026-02-01"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+combined_df_6 <- read_csv("/mnt/nfs/home/stephanieyiu/glycoscope/Manuscipt/Tidied_codes/Fig4/Fig4_df.csv")
+```
+
+=====Fig 4H=====
+```{r}
+# Calculate median per 
+glycans_mean_2 <- combined_df_6 %>%
+  pivot_longer(cols = all_of(markers), names_to = "Marker", values_to = "Expression") %>%
+  group_by(Marker, Disease_State, Annotation_general, Step_adjusted) %>%
+  summarise(mean_expression = mean(Expression, na.rm = TRUE), .groups = "drop")
+```
+
+```{r}
+glycans_mean_2 <- glycans_mean_2 %>%
+  mutate(Disease_State = factor(Disease_State, levels = c("Tonsil", "FH", "FL"))) 
+glycans_mean_2 %>% 
+  filter(Marker == "DCSIGN") %>%
+  ggplot(aes(x = Disease_State, y = mean_expression, fill = Disease_State)) +
+  geom_violin(trim = FALSE, alpha = 0.6, scale = "width", size = 1) +  
+  geom_boxplot(width = 0.2, outlier.shape = NA, color = "black", alpha = 1, size =1) +  
+  geom_jitter(shape = 21, size = 1, width = 0.1, alpha = 0.7, color = "black", fill = "black") +  
+  scale_fill_manual(values = c('Tonsil' = '#5fb257', 'FH' = '#3974b7', 'FL' = '#c8345d')) +
+  theme_bw() +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, size = 1),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  scale_y_continuous(limits = c(-0.01, 0.06))+
+  labs(
+    title = "Mean Expression of DCSIGN across Disease State", 
+    y = "Mean Expression", 
+    x = "Disease State"
+  )
+```
+
+#Stat
+```{r}
+library(rstatix)  
+
+df_test <- glycans_mean_2 %>% 
+  filter(Marker == "DCSIGN")
+
+kruskal_test_result <- kruskal.test(mean_expression ~ Disease_State, data = df_test)
+print(kruskal_test_result)
+
+# If Kruskal-Wallis is significant, perform pairwise Wilcoxon tests
+if (kruskal_test_result$p.value < 0.05) {
+  pairwise_wilcox_2 <- df_test %>%
+    pairwise_wilcox_test(mean_expression ~ Disease_State, p.adjust.method = "BH")
+  print(pairwise_wilcox_2)
+}
+```
+=====
+
+
+
+=====Fig 4I=====
+```{r}
+glycans_celltype_2 <- combined_df_6 %>% select(cellLabel, core_id, Annotation, Annotation_general, Disease_State, Step_new,zone,Step_adjusted, DCSIGN, MBL, Siglec7, Siglec9, Siglec15, Galectin8, Tox12, TIM3, LAG3, PD1, IRF4, Ki67, BCL.2, BCL.6,Pax5)
+```
+
+```{r}
+df_FL_DCSIGN_Bcell <- glycans_celltype_2 %>% 
+  filter(Disease_State == "FL", Annotation_general == "Bcell", core_id != "B-3")
+```
+
+```{r}
+df_FL_DCSIGN_filtered <- df_FL_DCSIGN_Bcell %>% 
+  filter(DCSIGN > 0)
+
+ggplot(df_FL_DCSIGN_filtered, aes(x = DCSIGN)) +
+  geom_histogram(bins = 50, fill = "white", color = "black") +
+  geom_vline(xintercept =0.124758, color = "black", linetype = "dashed", size = 0.5) + 
+  annotate("rect", xmin = 0, xmax = 0.124758, ymin = 0, ymax = Inf, alpha = 0.3, fill = "#2166AC") +  
+  annotate("rect", xmin = 0.124758, xmax = 1, ymin = 0, ymax = Inf, alpha = 0.3, fill = "#B2182B") +  
+  labs(x = "DCSIGN expression", y = "Number of cells", 
+       title = "Histogram of DCSIGN-positive cells") +
+  theme_minimal() +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, size = 1),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.ticks.length = unit(0.1, "cm"),
+    axis.ticks = element_line(color = "black", size = 0.5))
+
+```
+=====
+
+=====Fig 4J======
+```{r}
+df_FL_DCSIGN_Bcell2 <- df_FL_DCSIGN_Bcell %>%
+  mutate(DCSIGN_level = case_when(
+    DCSIGN > 0.058854 ~ "high",   
+    DCSIGN <= 0.058854  ~ "low"    
+  ))
+```
+
+```{r}
+df_FL_DCSIGN_Bcell2$DCSIGN_level <- factor(df_FL_DCSIGN_Bcell2$DCSIGN_level, levels = c("low", "high"))
+
+ggplot(df_FL_DCSIGN_Bcell2, aes(x = DCSIGN_level, y = BCL.2, fill = DCSIGN_level)) +
+  geom_violin(trim = FALSE, alpha = 0.7, size= 1) +
+  geom_boxplot(width = 0.1, color = "black", alpha = 0.7, outlier.shape = NA, size=1) +
+  coord_cartesian(ylim = c(-0.06, 0.6)) +
+  scale_fill_manual(values = c(
+    "low" = scales::alpha("#2166AC", 0.5),
+    "high" = scales::alpha("#B2182B", 0.5)  
+  )) +
+  labs(x = "DCSIGN Level", y = "BCL2") +
+  theme_minimal() +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, size = 1),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.ticks = element_line(color = "black", size = 0.5),
+    axis.ticks.length = unit(0.2, "cm")
+  )
+
+```
+
+Stat
+```{r}
+wilcox.test(BCL.2 ~ DCSIGN_level, data = df_FL_DCSIGN_Bcell2)
+```
+=====

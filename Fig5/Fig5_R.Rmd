@@ -1,0 +1,603 @@
+---
+title: "Glyco_Fig5_codes"
+author: "Steph"
+date: "2025-05-26"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+combined_df_6 <- read_csv("/.../Fig5_df.csv")
+```
+
+---------------------------------------
+#Fig.5A - Galectin-8L across cell types
+```{r}
+library(dplyr)
+library(tidyr)
+
+# List of markers
+markers <- c("DCSIGN", "MBL", "Siglec7", "Siglec9", "Siglec15", "Galectin8", "BCL.2", "BCL.6","Pax5")
+
+# Calculate mean per Annotation
+glycans_mean <- combined_df_6 %>%
+  pivot_longer(cols = all_of(markers), names_to = "Marker", values_to = "Expression") %>%
+  group_by(core_id,Annotation_general, Marker, Disease_State) %>%
+  summarise(mean_expression = mean(Expression, na.rm = TRUE), .groups = "drop")
+
+#Normalized
+glycans_mean_norm <- glycans_mean %>%
+  group_by(Marker) %>%
+  mutate(
+    mean_expression_z = (mean_expression - mean(mean_expression, na.rm = TRUE)) / sd(mean_expression, na.rm = TRUE)
+  ) %>%
+  ungroup()
+```
+
+```{r}
+# Filter data for a specific marker 
+df_Gal8 <- glycans_mean_norm %>%
+  filter(Marker == "Galectin8")
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+
+annotation_colors <- c(
+  "Bcell" = "#ff7f00",   
+  "Tcell" = "#1f78b4",   
+  "Myeloid" = "#a65628",   
+  "Lymphatic" = "#e78ac3",   
+  "Endothelial" = "#a6d854",  
+  "FDC_enriched" = "#FFFF33", 
+  "Others" = "#808080"  
+)
+
+ggplot(df_Gal8, aes(x = Annotation_general, y = mean_expression_z, fill = Annotation_general)) +
+  geom_violin(trim = FALSE, alpha = 0.8, scale = "width", size=1) +  
+  geom_boxplot(width = 0.2, outlier.shape = NA, color = "black", alpha = 1, size=0.5) +  
+  geom_jitter(shape = 21, size = 1, width = 0.1, alpha = 0.7, color = "black", fill = "black") +  
+  scale_fill_manual(values = annotation_colors) +  
+  labs(title = "Expression of Galectin8L Across Annotations",
+       x = "Annotation",
+       y = "Normalized mean expression") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 5, color = "black"), 
+    axis.text.y = element_text(size = 5, color = "black"),
+    legend.position = "none",
+    panel.grid = element_blank(), 
+    panel.background = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, size = 1),
+    axis.ticks.length = unit(0.1, "cm"),
+    axis.ticks = element_line(color = "black", size = 0.5)
+  )
+
+```
+
+#Stat
+```{r}
+library(dplyr)
+library(ggplot2)
+library(rstatix) 
+
+kruskal_test_result <- kruskal.test(median_expression_z ~ Annotation_general, data = df_Gal8)
+print(kruskal_test_result)
+
+if (kruskal_test_result$p.value < 0.05) {
+  pairwise_wilcox_2 <- df_Gal8 %>%
+    pairwise_wilcox_test(median_expression_z ~ Annotation_general, p.adjust.method = "BH")
+  print(pairwise_wilcox_2)
+}
+```
+
+
+
+
+
+---------------------------------------
+#Fig.5C - B cell Galectin-8L expression
+```{r}
+# Calculate median per 
+glycans_mean_2 <- combined_df_6 %>%
+  pivot_longer(cols = all_of(markers), names_to = "Marker", values_to = "Expression") %>%
+  group_by(Marker, Disease_State, Annotation_general, zone, core_id, Step_adjusted) %>%
+  summarise(mean_expression = mean(Expression, na.rm = TRUE), .groups = "drop")
+```
+
+```{r}
+glycans_mean_2 <- glycans_mean_2 %>%
+  mutate(Disease_State = factor(Disease_State, levels = c("Tonsil", "FH", "FL"))) 
+
+glycans_mean_2 %>% 
+  filter(Annotation_general == "Bcell", Marker == "Galectin8", zone == "follicle") %>%
+  ggplot(aes(x = Disease_State, y = mean_expression, fill = Disease_State)) +
+  geom_violin(trim = FALSE, alpha = 0.6, scale = "width", size = 1) +  
+  geom_boxplot(width = 0.2, outlier.shape = NA, color = "black", alpha = 1, size =1) +  
+  geom_jitter(shape = 21, size = 1, width = 0.1, alpha = 0.7, color = "black", fill = "black") +  
+  scale_fill_manual(values = c('Tonsil' = '#5fb257', 'FH' = '#3974b7', 'FL' = '#c8345d')) +
+  theme_bw() +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, size = 1),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  labs(
+    title = "Mean Expression of Galectin8 across Cell Types by Disease State", 
+    y = "Mean Expression", 
+    x = "Disease State"
+  )
+```
+
+#Stat
+```{r}
+library(rstatix)  
+
+df_test <- glycans_mean_2 %>% 
+  filter(Annotation_general == "Bcell", Marker == "Galectin8", zone == "follicle")
+
+kruskal_test_result <- kruskal.test(mean_expression ~ Disease_State, data = df_test)
+print(kruskal_test_result)
+
+# If Kruskal-Wallis is significant, perform pairwise Wilcoxon tests
+if (kruskal_test_result$p.value < 0.05) {
+  pairwise_wilcox_2 <- df_test %>%
+    pairwise_wilcox_test(mean_expression ~ Disease_State, p.adjust.method = "BH")
+  print(pairwise_wilcox_2)
+}
+```
+
+
+
+
+
+-----------------------------------------------
+#Fig.5D - B cell subtype Galectin-8L expression
+```{r}
+# 1. Filter rows where Annotation_general is "Bcell"
+bcell_df <- combined_df_6 %>%
+  filter(Annotation_general == "Bcell") %>%
+  
+  # 2. Create new column Annotation_B based on Annotation values
+  mutate(Annotation_B = case_when(
+    Annotation %in% c("B2_B", "G8B2_B") ~ "B2",
+    Annotation %in% c("B6_B", "G8B6_B") ~ "B6",
+    Annotation %in% c("Triple_pos") ~ "B2B6",
+    Annotation %in% c("B_B", "G8_B") ~ "B",
+    TRUE ~ NA_character_
+  ))
+```
+
+```{r}
+# Ensure Galectin8 is the expression column
+mean_expression_df <- bcell_df %>%
+  filter(
+    Annotation_B %in% c("B2", "B6", "B2B6"),
+    zone == "follicle") %>%
+  group_by(Disease_State, Annotation_B, core_id, Step_adjusted) %>%
+  summarise(
+    Galectin8_mean = mean(Galectin8, na.rm = TRUE),
+    .groups = "drop"
+  )
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+# Step 1–3: Summarize mean expression
+heatmap_data <- mean_expression_df %>%
+  filter(Disease_State == "FL",
+         Annotation_B %in% c("B2", "B6","B2B6")) %>%
+  group_by(Annotation_B) %>%
+  summarise(Galectin8_mean = mean(Galectin8_mean, na.rm = TRUE)) %>%
+  ungroup()
+
+# Step 4: Normalize (Z-score)
+heatmap_data <- heatmap_data %>%
+  mutate(
+    Galectin8_z = scale(Galectin8_mean)[, 1],
+    Annotation_B = factor(Annotation_B, levels = c("B6", "B2", "B2B6"))  # Desired order
+  )
+
+# Step 5: Plot heatmap with all adjustments
+ggplot(heatmap_data, aes(x = Annotation_B, y = "Galectin8")) +
+  geom_tile(aes(fill = Galectin8_z), color = "black", linewidth = 1) +
+  scale_fill_distiller(palette = "RdBu", direction = -1, limits = c(-1.5, 1.5), name = "Z-score") +
+  theme_minimal() +
+  labs(
+    title = "Normalized Galectin8 Expression in FL B Cell Subtypes",
+    x = "B Cell Subtype",
+    y = ""
+  ) +
+  theme(
+    axis.text.y = element_blank(),
+    axis.ticks.y = element_blank(),
+    panel.grid = element_blank()
+  )
+
+```
+
+
+
+
+
+-----------------------------------------------------------------
+#Fig.5I/SFig.7B-C - Distance from Gal8L mantle-marginal zone rim
+```{r}
+inout_df <- read.csv("/.../df_with_zone2.csv")
+```
+
+#Proportion of annotation_A to all annotations within each step
+```{r}
+inout_df <- inout_df %>%
+  filter(Step %in% 1:16, !is.na(Annotation)) %>%
+  mutate(
+    Step = ifelse(Step == 1, 0, Step),  # Step 1 → 0 for both zones
+    Step_adjusted = case_when(
+      zone == "follicle" ~ 1 - Step,   # follicle: Step 2→ -1, 3→ -2, etc.
+      zone == "marginal" ~ Step - 1,   # marginal: Step 2→ 1, 3→ 2, etc.
+      TRUE ~ 0
+    ),
+    Step_adjusted = ifelse(Step == 0, 0, Step_adjusted)  # unify Step 1s
+  )
+```
+
+```{r}
+proportions_inout <- inout_df %>%
+  group_by(core_id, Disease_State, Step_adjusted, Annotation, Follicle) %>%
+  summarise(n = n(), .groups = "drop") %>%
+  group_by(core_id, Disease_State, Step_adjusted, Follicle) %>%
+  mutate(proportion = n / sum(n)) %>%
+  ungroup()
+```
+
+```{r}
+summary_df <- proportions_inout %>%
+  group_by(Disease_State, Step_adjusted, Annotation) %>%
+  summarise(
+    mean_prop = mean(proportion),
+    sd = sd(proportion),
+    n = n(),
+    ci_lower = mean_prop - 1.96 * sd / sqrt(n),
+    ci_upper = mean_prop + 1.96 * sd / sqrt(n),
+    .groups = "drop"
+  )
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# Define custom color mapping
+disease_colors <- c("Tonsil" = "#5fb257", "FH" = "#00bbf2", "FL" = "#c8345d")
+
+summary_df %>%
+  filter(Annotation == "Treg", Step_adjusted %in% c("-14", "-12","-10","-8","-6", "-4","-2","0","2","4","6","8","10","12","14")) %>% #change to different annotations
+  ggplot(aes(x = Step_adjusted, y = mean_prop, color = Disease_State, fill = Disease_State)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  geom_ribbon(aes(ymin = ci_lower, ymax = ci_upper), alpha = 0.2, color = NA) +
+  scale_color_manual(values = disease_colors) +
+  scale_fill_manual(values = disease_colors) +
+  scale_y_continuous(
+    limits = c(0, 0.06),               # Set y-axis range
+    breaks = seq(0, 0.06, by = 0.02)    # Set y-axis ticks
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(colour = "black", fill = NA, linewidth = 1),
+    axis.line = element_line(colour = "black"),
+    axis.ticks = element_line(color = "black"),       
+    axis.ticks.length = unit(2, "pt"), 
+    legend.position = "right"
+  ) +
+  labs(
+    title = "Treg Proportion Across Adjusted Steps",
+    x = "Adjusted Step",
+    y = "Mean Proportion",
+    color = "Disease State",
+    fill = "Disease State"
+  )
+
+
+```
+
+Stat
+```{r}
+cd4_data <- proportions_inout %>%
+  filter(Annotation == "Treg")
+```
+
+```{r}
+library(dplyr)
+library(rstatix)
+
+kruskal_results <- cd4_data %>%
+  filter(!is.na(Step_adjusted)) %>%
+  group_by(Step_adjusted) %>%
+  kruskal_test(proportion ~ Disease_State)
+
+```
+
+```{r}
+# Filter significant Steps
+sig_steps <- kruskal_results %>% filter(p < 0.05) %>% pull(Step_adjusted)
+
+# Run pairwise tests only for those Steps
+pairwise_results <- cd4_data %>%
+  filter(Step_adjusted %in% sig_steps) %>%
+  group_by(Step_adjusted) %>%
+  pairwise_wilcox_test(
+    proportion ~ Disease_State,
+    p.adjust.method = "BH"
+  )
+
+```
+
+```{r}
+kruskal_results
+pairwise_results
+```
+
+```{r}
+write_csv(kruskal_results, "/.../Treg_kruskal_results.csv")
+write_csv(pairwise_results, "/.../Treg_pairwise_results.csv")
+```
+
+
+
+
+
+--------------------------------------------------------------------
+#Fig.5J - Galectin-8L mean expression in B cells within the follicle
+```{r}
+library(pheatmap)
+
+gal8_matrix <- combined_df_6 %>%
+  filter(Annotation_general == "Bcell", Disease_State %in% c("FH", "FL", "Tonsil")) %>%
+  drop_na(Galectin8, Step_adjusted) %>%
+  group_by(Disease_State, Step_adjusted) %>%
+  summarise(Mean_Gal8 = mean(Galectin8, na.rm = TRUE), .groups = "drop") %>%
+  mutate(Step_adjusted = as.numeric(Step_adjusted)) %>%
+  pivot_wider(names_from = Step_adjusted, values_from = Mean_Gal8, values_fill = 0) %>%
+  column_to_rownames("Disease_State") %>%
+  as.matrix()
+
+# Optional: scale rows (z-score)
+gal8_matrix_scaled <- t(scale(t(gal8_matrix)))
+
+# Plot heatmap
+library(pheatmap)
+library(RColorBrewer)
+
+# Generate RdBu color palette
+colors <- colorRampPalette(rev(brewer.pal(n = 11, name = "RdBu")))(100)
+
+# Create custom breaks from -2 to 2
+breaks <- seq(-2, 2, length.out = 101)  # 100 color bins → 101 break points
+
+# Plot heatmap
+pheatmap(
+  gal8_matrix_scaled,
+  cluster_rows = FALSE,
+  cluster_cols = FALSE,
+  color = colors,
+  breaks = breaks,
+  main = "Galectin8 Expression in B Cells (Step-normalized)",
+  fontsize_row = 10,
+  fontsize_col = 8,
+  border_color = NA
+)
+
+
+```
+
+
+
+
+
+-------------------------------------------------------------------------------------------------------------------------
+#Fig.5K-L/SFig.7D - Correlation of mean proportion of checkpoint expression markers in T cell with Galectin-8L in B cells
+```{r}
+library(dplyr)
+library(ggplot2)
+library(stats)
+
+marker <- "PD1"
+disease <- "FL"
+threshold <- 0
+
+# Proportion of PD1+ T cells per Step_adjusted
+tcell_props <- combined_df_6 %>%
+  filter(Annotation_general == "Tcell", Disease_State == disease, zone == "follicle") %>%
+  drop_na(Step_adjusted, !!sym(marker)) %>%
+  mutate(marker_positive = .data[[marker]] > threshold) %>%
+  group_by(Step_adjusted) %>%
+  summarise(Proportion_Pos = mean(marker_positive, na.rm = TRUE))
+
+# Mean Galectin8 in B cells per Step_adjusted
+bcell_gal8 <- combined_df_6 %>%
+  filter(Annotation_general == "Bcell", Disease_State == disease, zone == "follicle") %>%
+  drop_na(Step_adjusted, Galectin8) %>%
+  group_by(Step_adjusted) %>%
+  summarise(Mean_Gal8 = mean(Galectin8, na.rm = TRUE))
+
+# Merge
+summary_df <- left_join(tcell_props, bcell_gal8, by = "Step_adjusted")
+
+# Filter out steps -13, -14, -15
+summary_df_filtered <- summary_df %>%
+  filter(!Step_adjusted %in% c(-13, -14, -15))
+
+# Correlation
+cor_test <- cor.test(summary_df_filtered$Proportion_Pos, 
+                     summary_df_filtered$Mean_Gal8, 
+                     method = "spearman")
+print(cor_test)
+
+# Plot
+ggplot(summary_df_filtered, aes(x = Mean_Gal8, y = Proportion_Pos)) +
+  geom_point(aes(fill = Step_adjusted), shape = 21, size = 3, alpha = 0.9, color = "black") +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linetype = "dashed") +
+  scale_fill_gradient(low = "white", high = "#1a4a8a",
+                      limits = c(-12, -1),
+                      name = "Step") +
+  theme_minimal(base_size = 10) +
+  annotate("text",
+           x = max(summary_df_filtered$Mean_Gal8, na.rm = TRUE),
+           y = min(summary_df_filtered$Proportion_Pos, na.rm = TRUE),
+           label = paste0("Spearman r = ", round(cor_test$estimate, 3),
+                          "\np = ", round(cor_test$p.value, 4)),
+           hjust = 1, vjust = 0,
+           size = 3.5) +
+  labs(
+    title = paste0("Galectin8 vs Proportion of PD1+ T Cells (", disease, ")"),
+    y = "Proportion of PD1+ T Cells",
+    x = "Mean Galectin8 Expression"
+  ) +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, size = 1)
+  )
+```
+
+#BCL2
+```{r}
+library(dplyr)
+library(ggplot2)
+library(stats)
+
+disease <- "FL"
+threshold <- 0
+marker_list <- c("PD1", "Tox12")
+
+# Mean Galectin8 in B cells per Step_adjusted
+bcell_gal8 <- combined_df_6 %>%
+  filter(Annotation_general == "Bcell", Disease_State == disease, zone == "follicle") %>%
+  drop_na(Step_adjusted, Galectin8) %>%
+  group_by(Step_adjusted) %>%
+  summarise(Mean_Gal8 = mean(Galectin8, na.rm = TRUE))
+
+# Calculate AVERAGE proportion of PD1 and Tox12 per step
+tcell_props_combined <- bind_rows(lapply(marker_list, function(m) {
+  combined_df_6 %>%
+    filter(Annotation_general == "Tcell", Disease_State == disease, zone == "follicle") %>%
+    drop_na(Step_adjusted, !!sym(m)) %>%
+    mutate(marker_positive = .data[[m]] > threshold) %>%
+    group_by(Step_adjusted) %>%
+    summarise(Proportion_Pos = mean(marker_positive, na.rm = TRUE)) %>%
+    mutate(Marker = m)
+})) %>%
+  group_by(Step_adjusted) %>%
+  summarise(Proportion_Pos = mean(Proportion_Pos, na.rm = TRUE))
+
+# Merge with Galectin8 and filter steps
+summary_df_combined <- left_join(tcell_props_combined, bcell_gal8, by = "Step_adjusted") %>%
+  filter(!Step_adjusted %in% c(-13, -14, -15))
+
+# Single combined correlation
+cor_test <- cor.test(summary_df_combined$Proportion_Pos,
+                     summary_df_combined$Mean_Gal8,
+                     method = "spearman")
+
+# Plot
+ggplot(summary_df_combined, aes(x = Mean_Gal8, y = Proportion_Pos)) +
+  geom_point(aes(fill = Step_adjusted), shape = 21, size = 3, alpha = 0.9, color = "black") +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linetype = "dashed") +
+  scale_fill_gradient(low = "white", high = "#1a4a8a",
+                      limits = c(-12, -1), name = "Step") +
+  annotate("text",
+           x = max(summary_df_combined$Mean_Gal8, na.rm = TRUE),
+           y = min(summary_df_combined$Proportion_Pos, na.rm = TRUE),
+           label = paste0("Spearman r = ", round(cor_test$estimate, 3),
+                          "\np = ", round(cor_test$p.value, 4)),
+           hjust = 1, vjust = 0, size = 3.5) +
+  labs(
+    title = paste0("Galectin8 vs Mean Proportion of PD1/Tox12+ T Cells (", disease, ")"),
+    y = "Mean Proportion of PD1/Tox12+ T Cells",
+    x = "Mean Galectin8 Expression"
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, size = 1)
+  )
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(stats)
+
+disease <- "FL"
+threshold <- 0
+marker_list <- c("PD1", "Tox12")
+
+# Mean BCL2 in B cells per Step_adjusted
+bcell_bcl2 <- combined_df_6 %>%
+  filter(Annotation_general == "Bcell", Disease_State == disease, zone == "follicle") %>%
+  drop_na(Step_adjusted, BCL.2) %>%
+  group_by(Step_adjusted) %>%
+  summarise(Mean_BCL2 = mean(BCL.2, na.rm = TRUE))
+
+# Calculate proportions for each marker and combine
+tcell_props_combined <- bind_rows(lapply(marker_list, function(m) {
+  combined_df_6 %>%
+    filter(Annotation_general == "Tcell", Disease_State == disease, zone == "follicle") %>%
+    drop_na(Step_adjusted, !!sym(m)) %>%
+    mutate(marker_positive = .data[[m]] > threshold) %>%
+    group_by(Step_adjusted) %>%
+    summarise(Proportion_Pos = mean(marker_positive, na.rm = TRUE)) %>%
+    mutate(Marker = m)
+}))
+
+# Merge with BCL2
+summary_df_combined <- left_join(tcell_props_combined, bcell_bcl2, by = "Step_adjusted") %>%
+  filter(!Step_adjusted %in% c(-13, -14, -15))
+
+# Correlation for each marker
+cor_labels <- summary_df_combined %>%
+  group_by(Marker) %>%
+  summarise(
+    cor = cor.test(Proportion_Pos, Mean_BCL2, method = "spearman")$estimate,
+    pval = cor.test(Proportion_Pos, Mean_BCL2, method = "spearman")$p.value
+  ) %>%
+  mutate(label = paste0(Marker, ": r = ", round(cor, 3), ", p = ", round(pval, 4)))
+
+# Plot
+ggplot(summary_df_combined, aes(x = Mean_BCL2, y = Proportion_Pos)) +
+  geom_point(aes(fill = Step_adjusted, shape = Marker), size = 3, alpha = 0.9, color = "black") +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linetype = "dashed") +
+  scale_fill_gradient(low = "white", high = "#1a4a8a",
+                      limits = c(-12, -1), name = "Step") +
+  scale_shape_manual(values = c("PD1" = 21, "Tox12" = 24)) +
+  annotate("text",
+           x = max(summary_df_combined$Mean_BCL2, na.rm = TRUE),
+           y = max(summary_df_combined$Proportion_Pos, na.rm = TRUE),
+           label = paste(cor_labels$label, collapse = "\n"),
+           hjust = 1, vjust = 1, size = 3.5) +
+  labs(
+    title = paste0("BCL2 vs Proportion of Marker+ T Cells (", disease, ")"),
+    y = "Proportion of Marker+ T Cells",
+    x = "Mean BCL2 Expression"
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, size = 1)
+  )
+```
+

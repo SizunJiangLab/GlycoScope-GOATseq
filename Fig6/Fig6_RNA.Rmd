@@ -1,0 +1,2273 @@
+---
+title: "Fig6_RNA"
+author: "Steph"
+date: "2026-06-13"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+# Install if needed
+if (!requireNamespace("BiocManager", quietly = TRUE))
+    install.packages("BiocManager")
+
+BiocManager::install(c("limma", "edgeR", "GSVA", "GSEABase", "org.Hs.eg.db", "EnhancedVolcano"))
+
+if (!requireNamespace("clusterProfiler", quietly = TRUE)) {
+  install.packages("BiocManager")a
+  BiocManager::install(c("clusterProfiler", "org.Hs.eg.db", "enrichplot"))
+}
+
+```
+
+```{r}
+# Load libraries
+library(limma)
+library(edgeR)
+library(GSVA)
+library(GSEABase)
+library(org.Hs.eg.db)
+library(EnhancedVolcano)
+library(fgsea)
+library(msigdbr)
+library(dplyr)
+library(ggplot2)
+library(data.table)
+library(stringr)
+```
+
+
+```{r}
+# Expression matrix (genes x samples)
+expr <- read.csv("/.../exomics_batchcorrected-FULL.csv", row.names = 1)  # rows = genes, cols = samples
+
+# Metadata (samples x variables)
+meta <- read.csv("/.../exomics_metadata_20260709.csv")
+
+# Check grouping variables
+table(meta$SegmentLabel) 
+
+```
+
+
+
+
+-----------------------------------------------
+#Fig. 6F - GSEA: Gal8Lhigh vs Gal8Llow B cells
+```{r}
+# 1. Subset to B cells
+#meta_subset <- meta[meta$SegmentLabel %in% c("Tumor", "Follicle","Mantle"),]
+meta_subset <- meta[meta$Status == "FL" & meta$SegmentLabel %in% c("Follicle", "Tumor", "Mantle"),]
+expr_subset <- expr[, meta_subset$SampleID]
+expr_subset <- expr_subset[, match(meta_subset$SampleID, colnames(expr_subset))]
+
+# 2. Check sample distribution
+cat("Sample distribution:\n")
+print(table(meta_subset$Gal8, meta_subset$SegmentLabel))
+print(table(meta_subset$Gal8))  # Need at least 3 per group
+
+# 3. Filter low-expressed genes
+keep <- rowSums(expr_subset > 0) >= 0.2 * ncol(expr_subset)
+expr_filt <- expr_subset[keep, ]
+cat("\nGenes retained:", sum(keep), "out of", nrow(expr_subset), "\n")
+
+# 4. Quality check - visualize
+library(limma)
+plotMDS(expr_filt, 
+        col = c("red", "blue")[factor(meta_subset$Gal8)],
+        pch = c(16, 17, 18)[factor(meta_subset$SegmentLabel)],
+        main = "MDS: Gal8 High(red) vs Low(blue)")
+legend("topright", 
+       legend = c("High", "Low", "Follicle", "Tumor","Mantle"),
+       col = c("red", "blue", "black", "black", "black"),
+       pch = c(16, 16, 16, 17, 18))
+
+# 5. Design matrix - INCLUDE SEGMENT as covariate
+design <- model.matrix(~ 0 + Gal8 + SegmentLabel, data = meta_subset)
+colnames(design) <- make.names(colnames(design))
+print(design)
+
+# 6. Fit model (no extra correlation for batch-corrected data)
+fit <- lmFit(expr_filt, design)
+contrast.matrix <- makeContrasts(
+  Gal8High - Gal8Low,
+  levels = design
+)
+fit2 <- contrasts.fit(fit, contrast.matrix)
+fit2 <- eBayes(fit2, robust = TRUE)
+
+# 7. Check model fit
+plotSA(fit2, main = "Mean-variance trend")
+
+# 8. Extract results
+topTable_DE <- topTable(fit2, number = Inf, adjust.method = "none")
+
+# 9. Diagnostic - p-value distribution
+hist(topTable_DE$P.Value, breaks = 50, 
+     main = "P-value distribution",
+     xlab = "P-value")
+# Expect: enrichment near 0 if signal exists, uniform if no signal
+
+# 10. Apply appropriate thresholds
+deg_sig <- subset(topTable_DE, abs(logFC) > 0.2 & P.Value < 0.1)
+
+cat("\n=== RESULTS ===\n")
+cat("Total genes tested:", nrow(topTable_DE), "\n")
+cat("Significant DEGs (|FC|>1.5, FDR<0.1):", nrow(deg_sig), "\n")
+cat("Upregulated:", sum(deg_sig$logFC > 0), "\n")
+cat("Downregulated:", sum(deg_sig$logFC < 0), "\n")
+
+# 11. Top genes
+head(topTable_DE, 30)
+```
+
+```{r}
+# Install from CRAN
+install.packages("msigdbr")
+```
+
+```{r}
+if (!requireNamespace("BiocManager", quietly = TRUE))
+    install.packages("BiocManager")
+
+BiocManager::install("fgsea")
+
+```
+
+```{r}
+# Load required packages
+library(fgsea)
+library(msigdbr)
+library(dplyr)
+library(ggplot2)
+library(data.table)
+library(stringr)
+
+# --- 1. Rank all genes by t-statistic (or logFC) ---
+gene_ranks <- setNames(topTable_DE$t, rownames(topTable_DE))
+gene_ranks <- sort(gene_ranks, decreasing = TRUE)
+
+```
+
+```{r}
+# --- Step 2. Get Reactome and GO:BP gene sets
+msig_reactome <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:REACTOME")
+msig_go_bp <- msigdbr(species = "Homo sapiens", category = "C5", subcategory = "BP")
+msig_wiki <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:WIKIPATHWAYS")
+```
+
+```{r}
+# --- Step 3. Combine and filter only relevant biological themes
+# keep terms that include immune/B-cell/antigen/glycosylation keywords
+keywords <- c("IMMUNE", "B CELL", "LYMPHOCYTE", "ANTIGEN", 
+              "PRESENTATION", "RECEPTOR", "SIGNAL", 
+              "ACTIVATION", "GLYCOSYL", "CYTOKINE", "INFLAM","JUNCTION",
+              "SYNPSE","COMPLEMENT")
+
+#msig_filtered <- bind_rows(msig_reactome, msig_go_bp,msig_wiki)
+msig_filtered <- bind_rows(msig_reactome, msig_go_bp,msig_wiki) %>%filter(str_detect(toupper(gs_name), paste(keywords, collapse = "|")))
+```
+
+```{r}
+# --- Step 4. Create pathway list for fgsea
+pathways_filtered <- split(msig_filtered$gene_symbol, msig_filtered$gs_name)
+
+```
+
+```{r}
+# --- Step 5. Run GSEA
+fgsea_results <- fgsea(
+  pathways = pathways_filtered,
+  stats = gene_ranks,
+  minSize = 10,
+  maxSize = 500,
+  nperm = 50000
+)
+```
+
+```{r}
+# --- Step 6. Extract significant and ordered results
+fgsea_sig <- fgsea_results %>%
+  arrange(pval) %>%
+  filter(pval < 0.2)
+
+head(fgsea_sig, 20)
+```
+
+```{r}
+library(ggplot2)
+
+top_pathways <- rbind(
+  head(fgsea_sig[fgsea_sig$NES > 0, ], 20),  # Enriched in High
+  head(fgsea_sig[fgsea_sig$NES < 0, ], 20)   # Enriched in Low
+)
+
+ggplot(top_pathways, aes(x = reorder(pathway, NES), y = NES, fill = pval < 0.05)) +
+  geom_col() +
+  coord_flip() +
+  theme_bw() +
+  labs(
+    title = "Immune, B-cell & Glycosylation Pathways: Gal8High vs Gal8Low",
+    x = "Pathway",
+    y = "Normalized Enrichment Score"
+  )
+
+```
+
+```{r}
+# Convert leadingEdge list column into a string
+fgsea_sig_export <- fgsea_sig
+fgsea_sig_export$leadingEdge <- sapply(fgsea_sig_export$leadingEdge, paste, collapse = "; ")
+
+# Export as CSV
+write.csv(
+  fgsea_sig_export,
+  file = "/.../Bcell_Full_list_fgsea_sig_20260709.csv",
+  row.names = FALSE
+)
+```
+
+#show specific pathways
+```{r}
+library(dplyr)
+library(ggplot2)
+library(stringr)
+
+# ============================================================
+# STEP 1: Select pathways of interest
+# ============================================================
+pathways_of_interest <- c(
+  "GOBP_POSITIVE_REGULATION_OF_TUMOR_NECROSIS_FACTOR_MEDIATED_SIGNALING_PATHWAY",
+  "GOBP_PROTEIN_N_LINKED_GLYCOSYLATION",
+  "GOBP_RHO_PROTEIN_SIGNAL_TRANSDUCTION",
+  "GOBP_INTEGRIN_MEDIATED_SIGNALING_PATHWAY",
+  "REACTOME_REGULATION_OF_NF_KAPPA_B_SIGNALING",
+  "REACTOME_INTERLEUKIN_1_SIGNALING",
+  "GOBP_COMPLEMENT_ACTIVATION_LECTIN_PATHWAY",
+  "GOBP_EXTRINSIC_APOPTOTIC_SIGNALING_PATHWAY_VIA_DEATH_DOMAIN_RECEPTORS",
+  "WP_FBXL10_ENHANCEMENT_OF_MAPERK_SIGNALING_IN_DIFFUSE_LARGE_BCELL_LYMPHOMA",
+  "REACTOME_TNF_RECEPTOR_SUPERFAMILY_TNFSF_MEMBERS_MEDIATING_NON_CANONICAL_NF_KB_PATHWAY",
+  "REACTOME_INTERLEUKIN_7_SIGNALING",
+  "GOBP_SIGNAL_TRANSDUCTION_BY_P53_CLASS_MEDIATOR",
+  "REACTOME_INTERLEUKIN_4_AND_INTERLEUKIN_13_SIGNALING",
+  "GOBP_REGULATION_OF_LYMPHOCYTE_APOPTOTIC_PROCESS"
+)
+
+# ============================================================
+# STEP 2: Filter and clean pathway data
+# ============================================================
+selected_pathways <- fgsea_sig %>%
+  filter(pathway %in% pathways_of_interest) %>%
+  mutate(
+    pathway_clean = tools::toTitleCase(gsub("_", " ", gsub("^(REACTOME_|GOBP_|WP_)", "", pathway)) |> tolower()),
+    neg_log_pval = -log10(pval),
+    gene_count = lengths(leadingEdge)  # leading-edge gene count
+  )
+
+# ============================================================
+# STEP 3: Build the dot plot
+# ============================================================
+p_gsea <- ggplot(selected_pathways, aes(x = NES, y = reorder(pathway_clean, NES))) +
+  geom_point(aes(size = gene_count, color = neg_log_pval)) +
+  scale_color_viridis_c(option = "magma", name = "-log10\n(Adj. P)", limits = c(0, 3)) +
+  scale_size_area(name = "Leading-edge\ngenes", max_size = 12,
+                  breaks = scales::pretty_breaks(5)(range(selected_pathways$gene_count)),
+                  labels = scales::number_format(accuracy = 1)) +
+  scale_y_discrete(labels = function(x) str_wrap(x, width = 35)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50", linewidth = 0.5) +
+  theme_bw(base_size = 13) +
+  theme(axis.text.y = element_text(size = 11),
+        axis.text.x = element_text(size = 11),
+        panel.grid.major.y = element_line(color = "grey90"),
+        panel.grid.minor = element_blank(),
+        legend.key.size = unit(1, 'cm'),
+        plot.margin = margin(10, 20, 10, 10)) +
+  labs(title = "GSEA: Gal8 High vs Low B cells",
+       subtitle = "Selected Gene Ontology Biological Processes",
+       x = "Normalized Enrichment Score (NES)", y = NULL)
+
+print(p_gsea)
+
+# ============================================================
+# STEP 4: Export with explicit dimensions (fixes PDF cutoff issue)
+# ============================================================
+ggsave("/.../gsea_gal8_bcells_dotplot.pdf", plot = p_gsea, width = 12, height = 6, units = "in")
+```
+
+
+
+
+
+--------------------------------------------
+#Fig.6E - DEG: Gal8Lhigh vs Gal8Llow B cells
+```{r}
+# 1. Subset to B cells
+#meta_subset <- meta[meta$SegmentLabel %in% c("Tumor", "Follicle","B","Mantle"),]
+meta_subset <- meta[meta$Status == "FL" & meta$SegmentLabel %in% c("Follicle", "Tumor", "Mantle"),]
+expr_subset <- expr[, meta_subset$SampleID]
+expr_subset <- expr_subset[, match(meta_subset$SampleID, colnames(expr_subset))]
+
+# 2. Check sample distribution
+cat("Sample distribution:\n")
+print(table(meta_subset$Gal8, meta_subset$SegmentLabel))
+print(table(meta_subset$Gal8))  # Need at least 3 per group
+
+# 3. Filter low-expressed genes
+keep <- rowSums(expr_subset > 0) >= 0.2 * ncol(expr_subset)
+expr_filt <- expr_subset[keep, ]
+cat("\nGenes retained:", sum(keep), "out of", nrow(expr_subset), "\n")
+
+# 4. Quality check - visualize
+library(limma)
+plotMDS(expr_filt, 
+        col = c("red", "blue")[factor(meta_subset$Gal8)],
+        pch = c(16, 17, 18)[factor(meta_subset$SegmentLabel)],
+        main = "MDS: Gal8 High(red) vs Low(blue)")
+legend("topright", 
+       legend = c("High", "Low", "Follicle", "Tumor","Mantle"),
+       col = c("red", "blue", "black", "black", "black"),
+       pch = c(16, 16, 16, 17, 18))
+
+# 5. Design matrix - INCLUDE SEGMENT as covariate
+design <- model.matrix(~ 0 + Gal8 + SegmentLabel, data = meta_subset)
+colnames(design) <- make.names(colnames(design))
+print(design)
+
+# 6. Fit model (no extra correlation for batch-corrected data)
+fit <- lmFit(expr_filt, design)
+contrast.matrix <- makeContrasts(
+  Gal8High - Gal8Low,
+  levels = design
+)
+fit2 <- contrasts.fit(fit, contrast.matrix)
+fit2 <- eBayes(fit2, robust = TRUE)
+
+# 7. Check model fit
+plotSA(fit2, main = "Mean-variance trend")
+
+# 8. Extract results
+topTable_DE <- topTable(fit2, number = Inf, adjust.method = "none")
+
+# 11. Top genes
+head(topTable_DE, 30)
+```
+
+```{r}
+# Subset DEGs based on thresholds
+deg_up <- subset(topTable_DE, logFC > 0.2 & adj.P.Val < 0.02)
+deg_down <- subset(topTable_DE, logFC < -0.2 & adj.P.Val < 0.02)
+
+# Sort by logFC
+top_up <- head(deg_up[order(-deg_up$logFC), ], 100)
+top_down <- head(deg_down[order(deg_down$logFC), ], 100)
+
+# Combine gene names
+label_genes <- unique(c(rownames(top_up), rownames(top_down)))
+
+# Optional: create a table with logFC and adj.P.Val
+label_genes_df <- rbind(top_up, top_down)
+label_genes_df <- data.frame(
+  Gene = rownames(label_genes_df),
+  logFC = label_genes_df$logFC,
+  adj.P.Val = label_genes_df$adj.P.Val
+)
+label_genes_df <- label_genes_df[!duplicated(label_genes_df$Gene), ]
+
+# View
+head(label_genes_df)
+```
+
+```{r}
+write.csv(topTable_DE, file = "/.../Bcell_Full_list_TopDE2.csv", row.names = TRUE)
+```
+
+#Volcano plot final
+```{r}
+library(EnhancedVolcano)
+
+# 1. Define top_up with your genes of interest
+genes_of_interest <- c(
+  "MAN1B1","MGAT3","ITGB2","UBE2J1","RAC1","ADAM17",
+  "FCN1","DPAGT1","MGAT4A","B4GALT7","RHOA","RHOG","LAPTM5","TAB3",
+  "LYN","BCL10","FOXP1",
+  "TOPORS","DDIT4","TDP1","MSH2",
+  "BID","BIRC2","BIRC3","TNFAIP3",
+  "LTBR","LTB",
+  "SOCS1","IL2RG"
+)
+
+# 4. Filter to genes that exist in your data
+label_genes <- intersect(genes_of_interest, rownames(topTable_DE))
+
+cat("Labeling", length(label_genes), "genes\n")
+
+
+# 5. Create volcano plot
+library(EnhancedVolcano)
+
+# Remove ylim - let it auto-adjust
+pdf("/.../full_volcano_Gal8_Bcell2.pdf", width = 10, height = 8)
+EnhancedVolcano(
+  topTable_DE,
+  lab = rownames(topTable_DE),
+  x = "logFC",
+  y = "P.Value",
+  pCutoff = 0.1,
+  FCcutoff = 0.2,
+  xlim = c(-2, 2),
+  ylim = c(0, 8),  # REMOVE THIS
+  selectLab = label_genes,
+  title = "Gal8 High vs Low B cells",
+  subtitle = "Follicle, Tumor, Mantle",
+  caption = "FDR < 0.01, |logFC| > 0.2",
+  drawConnectors = TRUE,
+  widthConnectors = 0.5,
+  max.overlaps = 30,
+  labSize = 4
+)
+dev.off()
+```
+
+
+
+
+-----------------------------------------------------------------
+#SFig.8D - cNMF analysis of co-varying gene program in FL B cells
+Step 1:
+```{r}
+# Packages
+library(dplyr)
+library(Matrix)
+library(readr)
+library(stringr)
+library(tidyr)
+
+# --- Inputs you already have ---
+# expr:   genes x samples numeric matrix/data.frame (GeoMx counts or CPM/TPM)
+# meta:   per-sample metadata with SampleID, Status, SegmentLabel, etc.
+
+# 1) Subset to B cells in FL follicles/tumor/mantle (your code)
+meta_subset_b <- meta %>%
+  filter(Status == "FL",
+         SegmentLabel %in% c("Follicle","Tumor","Mantle"))
+
+expr_subset_b <- expr[, meta_subset_b$SampleID, drop = FALSE]
+expr_subset_b <- expr_subset_b[, match(meta_subset_b$SampleID, colnames(expr_subset_b)), drop = FALSE]
+
+# 2) (Recommended) keep reasonably expressed genes
+#    - keep genes with counts > 0 in at least, say, 5% of samples
+min_prop <- 0.05
+keep_genes <- rowSums(expr_subset_b > 0, na.rm = TRUE) >= (ncol(expr_subset_b) * min_prop)
+expr_subset_b <- expr_subset_b[keep_genes, , drop = FALSE]
+
+# 3) Make sure everything is non-negative and numeric
+stopifnot(all(expr_subset_b >= 0, na.rm = TRUE))
+expr_subset_b <- as.matrix(expr_subset_b)
+storage.mode(expr_subset_b) <- "double"
+
+#4)
+# Safety: clamp tiny negatives (if any normalization produced them)
+expr_subset_b[expr_subset_b < 0] <- 0
+
+# If duplicated gene names exist, collapse (here using max; swap to sum/mean if you prefer)
+if (any(duplicated(rownames(expr_subset_b)))) {
+  expr_subset_b <- as.data.frame(expr_subset_b) |>
+    tibble::rownames_to_column("gene") |>
+    group_by(gene) |>
+    summarize(across(everything(), max), .groups = "drop") |>
+    tibble::column_to_rownames("gene") |>
+    as.matrix()
+}
+
+# Drop all-zero genes/samples
+expr_subset_b <- expr_subset_b[rowSums(expr_subset_b) > 0, , drop = FALSE]
+expr_subset_b <- expr_subset_b[, colSums(expr_subset_b) > 0, drop = FALSE]
+
+# cNMF wants rows = samples, cols = genes. Use your normalized matrix for BOTH counts and tpm.
+norm_samples_x_genes <- t(expr_subset_b)
+
+dir.create("cnmf_out", showWarnings = FALSE)
+
+# Write files (same normalized matrix for both)
+write_tsv(
+  as.data.frame(norm_samples_x_genes) |>
+    tibble::rownames_to_column("cell"),
+  "/.../cnmf_out/Bcells_counts.tsv"
+)
+write_tsv(
+  as.data.frame(norm_samples_x_genes) |>
+    tibble::rownames_to_column("cell"),
+  "/.../cnmf_out/Bcells_tpm.tsv"
+)
+
+# Minimal sample annotation to re-join later (tweak patient column name if needed)
+candidate_patient_cols <- c("patient_id","Patient","CaseID","Case","Subject")
+has_patient <- candidate_patient_cols[candidate_patient_cols %in% names(meta_subset_b)]
+meta_b_min <- meta_subset_b |>
+  transmute(
+    SampleID,
+    patient_id = if (length(has_patient)) .data[[has_patient[1]]] else NA_character_,
+    SegmentLabel,
+    Status
+  )
+write_tsv(meta_b_min, "/.../cnmf_out/Bcells_meta.tsv")
+
+```
+
+Step 2: run cNMF in command (check python script)
+
+
+Step3: continue in R after getting the spectra and usage
+```{r}
+suppressPackageStartupMessages({
+  library(dplyr); library(readr); library(tidyr); library(stringr)
+  library(ggplot2); library(pheatmap); library(forcats)
+})
+
+# --- INPUTS (set these) ---
+OUT <- "/.../cnmf_out"
+NAME <- "Bcells_cNMF_n200_KL"
+K <- 10 #identify optimal k from plot
+DT <- "0_005"
+spectra_fp <- file.path(OUT, NAME, sprintf("Bcells_cNMF_n200_KL.gene_spectra_score.k_%d.dt_%s.txt", K, DT))
+TOPN <- 30
+
+# --- LOAD SPECTRA ---
+S <- readr::read_tsv(spectra_fp, show_col_types = FALSE)
+if (!"gene" %in% names(S)) names(S)[1] <- "gene"
+
+prog_cols <- names(S)[grepl("^Component_|^Program_|^[Pp]\\d+$", names(S))]
+if (!length(prog_cols)) prog_cols <- names(S)[2:(min(ncol(S), K+1))]
+
+S_long <- S %>% tidyr::pivot_longer(-gene, names_to = "program", values_to = "score")
+
+# Map to P1..PK robustly (no select())
+prog_map <- tibble::tibble(orig = unique(S_long$program),
+                           program = paste0("P", seq_along(unique(S_long$program))))
+S_long <- S_long %>%
+  dplyr::left_join(prog_map, by = c("program" = "orig")) %>%
+  # keep only needed columns without using select()
+  { data.frame(gene = .$gene, program = .$program.y, score = .$score, check.names = FALSE) }
+
+# ----- SAFE LABEL HANDLING -----
+# Use user-provided `labels` only if it's a data.frame/list with the right columns.
+use_user_labels <- exists("labels", inherits = FALSE) &&
+                   !is.function(labels) &&
+                   (is.data.frame(labels) || is.list(labels)) &&
+                   all(c("program","label") %in% names(labels))
+
+if (use_user_labels) {
+  lab_tbl <- data.frame(program = labels$program, label = labels$label, check.names = FALSE)
+} else {
+  lab_tbl <- data.frame(program = prog_map$program, label = prog_map$program, check.names = FALSE)
+}
+S_long <- S_long %>% dplyr::left_join(lab_tbl, by = "program")
+
+```
+
+#Create S-long
+```{r}
+# ==== FORCE "row-1 are gene names, rows=programs" loader and build S_long ====
+suppressPackageStartupMessages({
+  library(readr); library(dplyr); library(tidyr); library(tibble); library(stringr)
+})
+
+stopifnot(file.exists(spectra_fp))
+
+# 1) Detect delimiter by counting separators on the first line
+first_line <- readr::read_lines(spectra_fp, n_max = 1)
+delim <- if (str_count(first_line, "\t") >= str_count(first_line, ",")) "\t" else ","
+
+# 2) Read with NO headers
+D <- readr::read_delim(spectra_fp, delim = delim, col_names = FALSE, show_col_types = FALSE, guess_max = 1e6)
+D <- tibble::as_tibble(D)
+
+# 3) Promote first row to column names (genes), set first column name to 'program'
+hdr <- as.character(D[1, , drop = TRUE])
+if (length(hdr) < 2) stop("File appears to have <2 columns after raw read.")
+hdr[1] <- "program"
+names(D) <- hdr
+D <- D[-1, , drop = FALSE]
+
+# 4) Coerce all gene columns to numeric; keep 'program' as character
+if (!"program" %in% names(D)) names(D)[1] <- "program"
+gene_cols <- setdiff(names(D), "program")
+D <- D %>%
+  dplyr::mutate(program = as.character(program))
+D[gene_cols] <- lapply(D[gene_cols], function(x) suppressWarnings(as.numeric(as.character(x))))
+
+# 5) Tidy to long format: (program, gene, score) → map program to P1..PK
+S_long <- D %>%
+  tidyr::pivot_longer(cols = dplyr::all_of(gene_cols), names_to = "gene", values_to = "score") %>%
+  dplyr::mutate(gene = as.character(gene),
+                score = as.numeric(score),
+                program = as.character(program))
+
+# If program names are just row indices, standardize to P1..PK
+prog_levels <- unique(S_long$program)
+prog_map <- tibble::tibble(orig = prog_levels, program = paste0("P", seq_along(prog_levels)))
+S_long <- S_long %>%
+  dplyr::left_join(prog_map, by = c("program" = "orig")) %>%
+  dplyr::transmute(gene, program, score)
+
+# 6) Basic sanity checks
+cat("Unique genes:", length(unique(S_long$gene)), "\n")
+cat("Programs:", paste(head(sort(unique(S_long$program)), 10), collapse = ", "),
+    if (length(unique(S_long$program)) > 10) "...", "\n")
+cat("Non-NA scores:", sum(is.finite(S_long$score)), "\n")
+
+stopifnot(length(unique(S_long$gene)) > 100, length(unique(S_long$program)) >= 2)
+
+```
+
+#Run enrichment
+```{r}
+# optional: make programs P1..P8
+if (!all(grepl("^P\\d+$", S_long$program))) {
+  lvl <- unique(S_long$program)
+  S_long <- S_long |>
+    dplyr::left_join(
+      tibble::tibble(orig = lvl, program_std = paste0("P", seq_along(lvl))),
+      by = c("program" = "orig")
+    ) |>
+    dplyr::mutate(program = program_std) |>
+    dplyr::select(-program_std)
+}
+
+```
+
+```{r}
+suppressPackageStartupMessages({
+  library(dplyr); library(tidyr); library(tibble)
+  library(msigdbr); library(fgsea); library(pheatmap); library(purrr)
+  library(stringr)
+})
+
+# ============================================================
+# 1) Gene sets (human)
+# ============================================================
+species <- "Homo sapiens"
+
+m_gobp <- msigdbr(species = species, category = "C5", subcategory = "GO:BP")
+m_h    <- msigdbr(species = species, category = "H")
+m_r    <- msigdbr(species = species, category = "C2", subcategory = "CP:REACTOME")
+m_kegg <- msigdbr(species = species, category = "C2", subcategory = "CP:KEGG_LEGACY")
+m_wiki <- msigdbr(species = species, category = "C2", subcategory = "CP:WIKIPATHWAYS")
+m_gomf <- msigdbr(species = species, category = "C5", subcategory = "GO:MF")
+
+all_sets <- dplyr::bind_rows(m_gobp, m_h, m_r, m_wiki, m_gomf, m_kegg)
+pathways <- split(toupper(all_sets$gene_symbol), all_sets$gs_name)
+
+# ============================================================
+# 1b) NEW: Keyword filter to restrict to B-cell-relevant pathways
+# ============================================================
+keywords <- c(
+  "B CELL", "IMMUNOGLOBULIN", "BCR", "GERMINAL",
+  "COMPLEMENT", "PHAGOCYT", "APOPTO", "DNA DAMAGE", "DNA REPAIR",
+  "METHYLAT", "PROLIFERAT", "CELL CYCLE",
+  "SYNAPSE", "JUNCTION", "ACTIN", "CYTOSKELET",
+  
+  "IMMUNE", "LYMPHOCYTE", "ANTIGEN", 
+              "PRESENTATION", "RECEPTOR", "SIGNAL", 
+              "ACTIVATION", "GLYCOSYL", "CYTOKINE", "INFLAM"
+)
+
+keep_names <- names(pathways)[str_detect(toupper(names(pathways)), paste(keywords, collapse = "|"))]
+pathways <- pathways[keep_names]
+
+cat("Pathways remaining after keyword filtering:", length(pathways), "\n")
+
+# ============================================================
+# 2) Signed ranks (z within each program)
+# ============================================================
+S_long <- S_long |> dplyr::mutate(gene = toupper(gene))
+ranks_list <- S_long |>
+  dplyr::group_by(program, gene) |>
+  dplyr::summarise(score = max(score), .groups = "drop") |>
+  dplyr::group_by(program) |>
+  dplyr::mutate(score_z = as.numeric(scale(score))) |>
+  dplyr::summarise(ranks = list(stats::setNames(score_z, gene)), .groups = "drop")
+
+# ============================================================
+# 3) Keep pathways with some overlap, choose adaptive minSize
+# ============================================================
+gene_univ <- unique(S_long$gene)
+overlaps  <- vapply(pathways, function(g) sum(g %in% gene_univ), integer(1))
+keep      <- names(pathways)[overlaps >= 3]
+if (!length(keep)) keep <- names(pathways)[overlaps >= 1]
+pathways  <- pathways[keep]; overlaps <- overlaps[keep]
+stopifnot(length(pathways) > 0)
+minSize_adapt <- max(3, min(25, as.integer(stats::quantile(overlaps, 0.10, names = FALSE))))
+maxSize_adapt <- 2000
+
+# ============================================================
+# 4) Run FGSEA per program
+# ============================================================
+run_fgsea <- function(minS) {
+  spl <- split(ranks_list, ranks_list$program)
+  purrr::map(spl, function(df) {
+    stats_vec <- df$ranks[[1]]
+    stats_vec <- stats::setNames(as.numeric(stats_vec), names(stats_vec))
+    stats_vec <- sort(stats_vec, decreasing = TRUE)
+    fgsea(pathways = pathways, stats = stats_vec,
+          nperm = 50000, minSize = minS, maxSize = maxSize_adapt)
+  })
+}
+
+res_list <- run_fgsea(minSize_adapt)
+
+if (all(vapply(res_list, nrow, 0L) == 0L) && minSize_adapt > 10) res_list <- run_fgsea(10)
+if (all(vapply(res_list, nrow, 0L) == 0L) && minSize_adapt > 5)  res_list <- run_fgsea(5)
+if (all(vapply(res_list, nrow, 0L) == 0L) && minSize_adapt > 3)  res_list <- run_fgsea(3)
+
+fgsea_tbl <- purrr::imap_dfr(res_list, ~ dplyr::mutate(.x, program = .y)) %>%
+  dplyr::arrange(padj, pval)
+
+print(utils::head(fgsea_tbl[, c("program","pathway","size","NES","pval","padj")]))
+```
+
+
+#directly to pdf (final NES plot)
+```{r}
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(stringr)
+  library(tibble)
+  library(pheatmap)
+  library(grid)
+})
+
+# ============================================================
+# Output file
+# ============================================================
+pdf_file <- "/.../cNMF_Bcell.pdf"
+
+# ============================================================
+# 6) Select pathways using p-value cutoff
+# ============================================================
+p_cut <- 0.01
+sig_tbl <- fgsea_tbl %>%
+  dplyr::filter(is.finite(pval), pval < p_cut) %>%
+  dplyr::select(program, pathway, NES, pval, padj) %>%
+  dplyr::mutate(rank_metric = pval)
+
+use_tbl <- if (nrow(sig_tbl)) sig_tbl else {
+  message(sprintf("No pval < %.2f; showing top by raw p-value per program (k=10).", p_cut))
+  fgsea_tbl %>%
+    dplyr::filter(is.finite(pval)) %>%
+    dplyr::select(program, pathway, NES, pval, padj) %>%
+    dplyr::mutate(rank_metric = pval)
+}
+
+top_k <- 10
+top_paths <- use_tbl %>%
+  dplyr::group_by(program) %>%
+  dplyr::slice_min(order_by = rank_metric, n = top_k, with_ties = FALSE) %>%
+  dplyr::ungroup() %>%
+  dplyr::pull(pathway) %>% unique()
+
+# ============================================================
+# 0) Build nes_wide
+# ============================================================
+nes_wide <- fgsea_tbl %>%
+  dplyr::filter(pathway %in% use_tbl$pathway) %>%
+  dplyr::mutate(
+    program = factor(program, levels = sort(unique(fgsea_tbl$program)))
+  ) %>%
+  dplyr::distinct(program, pathway, .keep_all = TRUE) %>%
+  dplyr::select(program, pathway, NES) %>%
+  tidyr::pivot_wider(
+    names_from = program,
+    values_from = NES,
+    values_fill = NA_real_
+  )
+
+# ============================================================
+# 1) Make display labels (with wrapping) and stable internal IDs
+# ============================================================
+row_labels <- nes_wide$pathway %>%
+  stringr::str_replace_all("^GOBP_|^REACTOME_|^HALLMARK_|^WP_|^GOMF_|^KEGG_", "") %>%
+  stringr::str_replace_all("_", " ") %>%
+  stringr::str_to_sentence() %>%
+  stringr::str_wrap(width = 45)
+
+row_ids <- make.unique(nes_wide$pathway, sep = "__id")
+
+# ============================================================
+# 2) Build matrix and keep labels synchronized
+# ============================================================
+nes_mat <- as.matrix(
+  nes_wide[, setdiff(names(nes_wide), "pathway"), drop = FALSE]
+)
+keep <- rowSums(is.finite(nes_mat)) > 0
+nes_mat    <- nes_mat[keep, , drop = FALSE]
+row_labels <- row_labels[keep]
+row_ids    <- row_ids[keep]
+stopifnot(nrow(nes_mat) > 0, ncol(nes_mat) > 0)
+rownames(nes_mat) <- row_ids
+
+nes_mat[!is.finite(nes_mat)] <- 0
+
+# ============================================================
+# 3) Close any leftover open devices before plotting
+# ============================================================
+dev.list()
+while (dev.cur() > 1) dev.off()
+
+# ============================================================
+# 4) Generate heatmap (capture only)
+# ============================================================
+hp <- pheatmap::pheatmap(
+  nes_mat,
+  labels_row = row_labels,
+  cluster_rows = nrow(nes_mat) >= 2,
+  cluster_cols = ncol(nes_mat) >= 2,
+  na_col = "grey90",
+  display_numbers = FALSE,
+  main = "Top pathways per program (pval < 0.05, up to 10 each)",
+  color = colorRampPalette(c("navy", "white", "firebrick3"))(100),
+  border_color = NA,
+  fontsize = 10,
+  fontsize_row = 7,
+  fontsize_col = 10,
+  silent = TRUE
+)
+
+# ============================================================
+# 5) Save to PDF with automatic sizing (wider to fit wrapped labels)
+# ============================================================
+pdf_width  <- max(14, 6 + ncol(nes_mat) * 1.0)
+pdf_height <- max(12, 2 + nrow(nes_mat) * 0.4)
+
+pdf(
+  file = pdf_file,
+  width = pdf_width,
+  height = pdf_height,
+  onefile = FALSE
+)
+grid::grid.newpage()
+grid::grid.draw(hp$gtable)
+dev.off()
+
+dev.list()  # should return NULL - confirms device closed cleanly
+
+message(
+  "Heatmap saved to: ", pdf_file,
+  "\nWidth: ", round(pdf_width, 1), " inches",
+  "\nHeight: ", round(pdf_height, 1), " inches"
+)
+```
+
+
+
+
+
+-----------------------------------------------------------------
+#SFig.8E - cNMF analysis of co-varying gene program in FL T cells
+#Step 1
+```{r}
+# Packages
+library(dplyr)
+library(Matrix)
+library(readr)
+library(stringr)
+library(tidyr)
+
+# --- Inputs you already have ---
+# expr:   genes x samples numeric matrix/data.frame (GeoMx counts or CPM/TPM)
+# meta:   per-sample metadata with SampleID, Status, SegmentLabel, etc.
+
+# 1) Subset to T cells in FL follicles/tumor/mantle (your code)
+meta_subset_t <- meta %>%
+  filter(Status == "FL",
+         SegmentLabel %in% c("CD4T","CD8T"))
+
+expr_subset_t <- expr[, meta_subset_t$SampleID, drop = FALSE]
+expr_subset_t <- expr_subset_t[, match(meta_subset_t$SampleID, colnames(expr_subset_t)), drop = FALSE]
+
+# 2) (Recommended) keep reasonably expressed genes
+#    - keep genes with counts > 0 in at least, say, 5% of samples
+min_prop <- 0.05
+keep_genes <- rowSums(expr_subset_t > 0, na.rm = TRUE) >= (ncol(expr_subset_t) * min_prop)
+expr_subset_t <- expr_subset_t[keep_genes, , drop = FALSE]
+
+# 3) Make sure everything is non-negative and numeric
+stopifnot(all(expr_subset_t >= 0, na.rm = TRUE))
+expr_subset_t <- as.matrix(expr_subset_t)
+storage.mode(expr_subset_t) <- "double"
+
+#4)
+# Safety: clamp tiny negatives (if any normalization produced them)
+expr_subset_t[expr_subset_t < 0] <- 0
+
+# If duplicated gene names exist, collapse (here using max; swap to sum/mean if you prefer)
+if (any(duplicated(rownames(expr_subset_t)))) {
+  expr_subset_t <- as.data.frame(expr_subset_t) |>
+    tibble::rownames_to_column("gene") |>
+    group_by(gene) |>
+    summarize(across(everything(), max), .groups = "drop") |>
+    tibble::column_to_rownames("gene") |>
+    as.matrix()
+}
+
+# Drop all-zero genes/samples
+expr_subset_t <- expr_subset_t[rowSums(expr_subset_t) > 0, , drop = FALSE]
+expr_subset_t <- expr_subset_t[, colSums(expr_subset_t) > 0, drop = FALSE]
+
+# cNMF wants rows = samples, cols = genes. Use your normalized matrix for BOTH counts and tpm.
+norm_samples_x_genes <- t(expr_subset_t)
+
+dir.create("cnmf_out", showWarnings = FALSE)
+
+# Write files (same normalized matrix for both)
+write_tsv(
+  as.data.frame(norm_samples_x_genes) |>
+    tibble::rownames_to_column("cell"),
+  "/.../cnmf_out/t_counts.tsv"
+)
+write_tsv(
+  as.data.frame(norm_samples_x_genes) |>
+    tibble::rownames_to_column("cell"),
+  "/.../cnmf_out/t_tpm.tsv"
+)
+
+# Minimal sample annotation to re-join later (tweak patient column name if needed)
+candidate_patient_cols <- c("patient_id","Patient","CaseID","Case","Subject")
+has_patient <- candidate_patient_cols[candidate_patient_cols %in% names(meta_subset_t)]
+meta_t_min <- meta_subset_t |>
+  transmute(
+    SampleID,
+    patient_id = if (length(has_patient)) .data[[has_patient[1]]] else NA_character_,
+    SegmentLabel,
+    Status
+  )
+write_tsv(meta_t_min, "/.../cnmf_out/t_meta.tsv")
+
+```
+
+Step 2: run cNMF in command (check python script)
+
+Step3: continue in R after getting the spectra and usage
+```{r}
+suppressPackageStartupMessages({
+  library(dplyr); library(readr); library(tidyr); library(stringr)
+  library(ggplot2); library(pheatmap); library(forcats)
+})
+
+# --- INPUTS (set these) ---
+OUT <- "/.../cnmf_out"
+NAME <- "t_cNMF_n200_KL"
+K <- 10 #choose optimal k according to plot
+DT <- "0_005"
+spectra_fp <- file.path(OUT, NAME, sprintf("t_cNMF_n200_KL.gene_spectra_score.k_%d.dt_%s.txt", K, DT))
+TOPN <- 30
+
+# --- LOAD SPECTRA ---
+S <- readr::read_tsv(spectra_fp, show_col_types = FALSE)
+if (!"gene" %in% names(S)) names(S)[1] <- "gene"
+
+prog_cols <- names(S)[grepl("^Component_|^Program_|^[Pp]\\d+$", names(S))]
+if (!length(prog_cols)) prog_cols <- names(S)[2:(min(ncol(S), K+1))]
+
+S_long <- S %>% tidyr::pivot_longer(-gene, names_to = "program", values_to = "score")
+
+# Map to P1..PK robustly (no select())
+prog_map <- tibble::tibble(orig = unique(S_long$program),
+                           program = paste0("P", seq_along(unique(S_long$program))))
+S_long <- S_long %>%
+  dplyr::left_join(prog_map, by = c("program" = "orig")) %>%
+  # keep only needed columns without using select()
+  { data.frame(gene = .$gene, program = .$program.y, score = .$score, check.names = FALSE) }
+
+# ----- SAFE LABEL HANDLING -----
+# Use user-provided `labels` only if it's a data.frame/list with the right columns.
+use_user_labels <- exists("labels", inherits = FALSE) &&
+                   !is.function(labels) &&
+                   (is.data.frame(labels) || is.list(labels)) &&
+                   all(c("program","label") %in% names(labels))
+
+if (use_user_labels) {
+  lab_tbl <- data.frame(program = labels$program, label = labels$label, check.names = FALSE)
+} else {
+  lab_tbl <- data.frame(program = prog_map$program, label = prog_map$program, check.names = FALSE)
+}
+S_long <- S_long %>% dplyr::left_join(lab_tbl, by = "program")
+
+
+```
+
+#Create S-long
+```{r}
+# ==== FORCE "row-1 are gene names, rows=programs" loader and build S_long ====
+suppressPackageStartupMessages({
+  library(readr); library(dplyr); library(tidyr); library(tibble); library(stringr)
+})
+
+stopifnot(file.exists(spectra_fp))
+
+# 1) Detect delimiter by counting separators on the first line
+first_line <- readr::read_lines(spectra_fp, n_max = 1)
+delim <- if (str_count(first_line, "\t") >= str_count(first_line, ",")) "\t" else ","
+
+# 2) Read with NO headers
+D <- readr::read_delim(spectra_fp, delim = delim, col_names = FALSE, show_col_types = FALSE, guess_max = 1e6)
+D <- tibble::as_tibble(D)
+
+# 3) Promote first row to column names (genes), set first column name to 'program'
+hdr <- as.character(D[1, , drop = TRUE])
+if (length(hdr) < 2) stop("File appears to have <2 columns after raw read.")
+hdr[1] <- "program"
+names(D) <- hdr
+D <- D[-1, , drop = FALSE]
+
+# 4) Coerce all gene columns to numeric; keep 'program' as character
+if (!"program" %in% names(D)) names(D)[1] <- "program"
+gene_cols <- setdiff(names(D), "program")
+D <- D %>%
+  dplyr::mutate(program = as.character(program))
+D[gene_cols] <- lapply(D[gene_cols], function(x) suppressWarnings(as.numeric(as.character(x))))
+
+# 5) Tidy to long format: (program, gene, score) → map program to P1..PK
+S_long <- D %>%
+  tidyr::pivot_longer(cols = dplyr::all_of(gene_cols), names_to = "gene", values_to = "score") %>%
+  dplyr::mutate(gene = as.character(gene),
+                score = as.numeric(score),
+                program = as.character(program))
+
+# If program names are just row indices, standardize to P1..PK
+prog_levels <- unique(S_long$program)
+prog_map <- tibble::tibble(orig = prog_levels, program = paste0("P", seq_along(prog_levels)))
+S_long <- S_long %>%
+  dplyr::left_join(prog_map, by = c("program" = "orig")) %>%
+  dplyr::transmute(gene, program, score)
+
+# 6) Basic sanity checks
+cat("Unique genes:", length(unique(S_long$gene)), "\n")
+cat("Programs:", paste(head(sort(unique(S_long$program)), 10), collapse = ", "),
+    if (length(unique(S_long$program)) > 10) "...", "\n")
+cat("Non-NA scores:", sum(is.finite(S_long$score)), "\n")
+
+stopifnot(length(unique(S_long$gene)) > 100, length(unique(S_long$program)) >= 2)
+
+```
+
+#Run enrichment
+```{r}
+# optional: make programs P1..P8
+if (!all(grepl("^P\\d+$", S_long$program))) {
+  lvl <- unique(S_long$program)
+  S_long <- S_long |>
+    dplyr::left_join(
+      tibble::tibble(orig = lvl, program_std = paste0("P", seq_along(lvl))),
+      by = c("program" = "orig")
+    ) |>
+    dplyr::mutate(program = program_std) |>
+    dplyr::select(-program_std)
+}
+
+```
+
+```{r}
+suppressPackageStartupMessages({
+  library(dplyr); library(tidyr); library(tibble)
+  library(msigdbr); library(fgsea); library(pheatmap); library(purrr)
+  library(stringr)
+})
+
+# ============================================================
+# 1) Gene sets (human)
+# ============================================================
+species <- "Homo sapiens"
+
+m_gobp <- msigdbr(species = species, category = "C5", subcategory = "GO:BP")
+m_h    <- msigdbr(species = species, category = "H")
+m_r    <- msigdbr(species = species, category = "C2", subcategory = "CP:REACTOME")
+m_kegg <- msigdbr(species = species, category = "C2", subcategory = "CP:KEGG_LEGACY")
+m_wiki <- msigdbr(species = species, category = "C2", subcategory = "CP:WIKIPATHWAYS")
+m_gomf <- msigdbr(species = species, category = "C5", subcategory = "GO:MF")
+
+all_sets <- dplyr::bind_rows(m_gobp, m_h, m_r, m_wiki, m_gomf, m_kegg)
+pathways <- split(toupper(all_sets$gene_symbol), all_sets$gs_name)
+
+# ============================================================
+# 1b) NEW: Keyword filter to restrict to B-cell-relevant pathways
+# ============================================================
+keywords <- c(keywords <- c(
+  "T CELL", "CD4", "CD8", "TH1", "TH2", "TH17", "TREG",
+  "CYTOTOXIC", "CTL", "NK CELL",
+  "TCR", "T CELL RECEPTOR", "COSTIMUL", "CHECKPOINT",
+  "ACTIVATION", "ANTIGEN", "PRESENTATION",
+  "GRANZYME", "PERFORIN", "CYTOLYTIC", "CYTOTOXICITY",
+  "EFFECTOR", "MEMORY", "EXHAUSTION",
+  "CYTOKINE", "INTERLEUKIN", "INTERFERON", "TNF",
+  "SYNAPSE", "JUNCTION", "ACTIN", "CYTOSKELET",
+  "PROLIFERAT", "CELL CYCLE", "APOPTO",
+  "IMMUNE", "LYMPHOCYTE", "RECEPTOR", "SIGNAL", "INFLAM"
+)
+)
+
+keep_names <- names(pathways)[str_detect(toupper(names(pathways)), paste(keywords, collapse = "|"))]
+pathways <- pathways[keep_names]
+
+cat("Pathways remaining after keyword filtering:", length(pathways), "\n")
+
+# ============================================================
+# 2) Signed ranks (z within each program)
+# ============================================================
+S_long <- S_long |> dplyr::mutate(gene = toupper(gene))
+ranks_list <- S_long |>
+  dplyr::group_by(program, gene) |>
+  dplyr::summarise(score = max(score), .groups = "drop") |>
+  dplyr::group_by(program) |>
+  dplyr::mutate(score_z = as.numeric(scale(score))) |>
+  dplyr::summarise(ranks = list(stats::setNames(score_z, gene)), .groups = "drop")
+
+# ============================================================
+# 3) Keep pathways with some overlap, choose adaptive minSize
+# ============================================================
+gene_univ <- unique(S_long$gene)
+overlaps  <- vapply(pathways, function(g) sum(g %in% gene_univ), integer(1))
+keep      <- names(pathways)[overlaps >= 3]
+if (!length(keep)) keep <- names(pathways)[overlaps >= 1]
+pathways  <- pathways[keep]; overlaps <- overlaps[keep]
+stopifnot(length(pathways) > 0)
+minSize_adapt <- max(3, min(25, as.integer(stats::quantile(overlaps, 0.10, names = FALSE))))
+maxSize_adapt <- 2000
+
+# ============================================================
+# 4) Run FGSEA per program
+# ============================================================
+run_fgsea <- function(minS) {
+  spl <- split(ranks_list, ranks_list$program)
+  purrr::map(spl, function(df) {
+    stats_vec <- df$ranks[[1]]
+    stats_vec <- stats::setNames(as.numeric(stats_vec), names(stats_vec))
+    stats_vec <- sort(stats_vec, decreasing = TRUE)
+    fgsea(pathways = pathways, stats = stats_vec,
+          nperm = 50000, minSize = minS, maxSize = maxSize_adapt)
+  })
+}
+
+res_list <- run_fgsea(minSize_adapt)
+
+if (all(vapply(res_list, nrow, 0L) == 0L) && minSize_adapt > 10) res_list <- run_fgsea(10)
+if (all(vapply(res_list, nrow, 0L) == 0L) && minSize_adapt > 5)  res_list <- run_fgsea(5)
+if (all(vapply(res_list, nrow, 0L) == 0L) && minSize_adapt > 3)  res_list <- run_fgsea(3)
+
+fgsea_tbl <- purrr::imap_dfr(res_list, ~ dplyr::mutate(.x, program = .y)) %>%
+  dplyr::arrange(padj, pval)
+
+print(utils::head(fgsea_tbl[, c("program","pathway","size","NES","pval","padj")]))
+```
+
+#directly to pdf (final NES plot)
+```{r}
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(stringr)
+  library(tibble)
+  library(pheatmap)
+  library(grid)
+})
+
+# ============================================================
+# Output file
+# ============================================================
+pdf_file <- "/.../t_cNMF.pdf"
+
+# ============================================================
+# 6) Select pathways using p-value cutoff
+# ============================================================
+p_cut <- 0.01
+sig_tbl <- fgsea_tbl %>%
+  dplyr::filter(is.finite(pval), pval < p_cut) %>%
+  dplyr::select(program, pathway, NES, pval, padj) %>%
+  dplyr::mutate(rank_metric = pval)
+
+use_tbl <- if (nrow(sig_tbl)) sig_tbl else {
+  message(sprintf("No pval < %.2f; showing top by raw p-value per program (k=10).", p_cut))
+  fgsea_tbl %>%
+    dplyr::filter(is.finite(pval)) %>%
+    dplyr::select(program, pathway, NES, pval, padj) %>%
+    dplyr::mutate(rank_metric = pval)
+}
+
+top_k <- 10
+top_paths <- use_tbl %>%
+  dplyr::group_by(program) %>%
+  dplyr::slice_min(order_by = rank_metric, n = top_k, with_ties = FALSE) %>%
+  dplyr::ungroup() %>%
+  dplyr::pull(pathway) %>% unique()
+
+# ============================================================
+# 0) Build nes_wide
+# ============================================================
+nes_wide <- fgsea_tbl %>%
+  dplyr::filter(pathway %in% use_tbl$pathway) %>%
+  dplyr::mutate(
+    program = factor(program, levels = sort(unique(fgsea_tbl$program)))
+  ) %>%
+  dplyr::distinct(program, pathway, .keep_all = TRUE) %>%
+  dplyr::select(program, pathway, NES) %>%
+  tidyr::pivot_wider(
+    names_from = program,
+    values_from = NES,
+    values_fill = NA_real_
+  )
+
+# ============================================================
+# 1) Make display labels (with wrapping) and stable internal IDs
+# ============================================================
+row_labels <- nes_wide$pathway %>%
+  stringr::str_replace_all("^GOBP_|^REACTOME_|^HALLMARK_|^WP_|^GOMF_|^KEGG_", "") %>%
+  stringr::str_replace_all("_", " ") %>%
+  stringr::str_to_sentence() %>%
+  stringr::str_wrap(width = 45)
+
+row_ids <- make.unique(nes_wide$pathway, sep = "__id")
+
+# ============================================================
+# 2) Build matrix and keep labels synchronized
+# ============================================================
+nes_mat <- as.matrix(
+  nes_wide[, setdiff(names(nes_wide), "pathway"), drop = FALSE]
+)
+keep <- rowSums(is.finite(nes_mat)) > 0
+nes_mat    <- nes_mat[keep, , drop = FALSE]
+row_labels <- row_labels[keep]
+row_ids    <- row_ids[keep]
+stopifnot(nrow(nes_mat) > 0, ncol(nes_mat) > 0)
+rownames(nes_mat) <- row_ids
+
+nes_mat[!is.finite(nes_mat)] <- 0
+
+# ============================================================
+# 3) Close any leftover open devices before plotting
+# ============================================================
+dev.list()
+while (dev.cur() > 1) dev.off()
+
+# ============================================================
+# 4) Generate heatmap (capture only)
+# ============================================================
+hp <- pheatmap::pheatmap(
+  nes_mat,
+  labels_row = row_labels,
+  cluster_rows = nrow(nes_mat) >= 2,
+  cluster_cols = ncol(nes_mat) >= 2,
+  na_col = "grey90",
+  display_numbers = FALSE,
+  main = "Top pathways per program (pval < 0.05, up to 10 each)",
+  color = colorRampPalette(c("navy", "white", "firebrick3"))(100),
+  border_color = NA,
+  fontsize = 10,
+  fontsize_row = 7,
+  fontsize_col = 10,
+  silent = TRUE
+)
+
+# ============================================================
+# 5) Save to PDF with automatic sizing (wider to fit wrapped labels)
+# ============================================================
+pdf_width  <- max(14, 6 + ncol(nes_mat) * 1.0)
+pdf_height <- max(12, 2 + nrow(nes_mat) * 0.4)
+
+pdf(
+  file = pdf_file,
+  width = pdf_width,
+  height = pdf_height,
+  onefile = FALSE
+)
+grid::grid.newpage()
+grid::grid.draw(hp$gtable)
+dev.off()
+
+dev.list()  # should return NULL - confirms device closed cleanly
+
+message(
+  "Heatmap saved to: ", pdf_file,
+  "\nWidth: ", round(pdf_width, 1), " inches",
+  "\nHeight: ", round(pdf_height, 1), " inches"
+)
+
+# ============================================================
+# 6) Extract row/column order used by pheatmap (optional inspection)
+# ============================================================
+row_idx <- if (!is.null(hp$tree_row)) hp$tree_row$order else seq_len(nrow(nes_mat))
+col_idx <- if (!is.null(hp$tree_col)) hp$tree_col$order else seq_len(ncol(nes_mat))
+
+row_ids_in_plot_order <- rownames(nes_mat)[row_idx]
+row_labels_in_plot_order <- row_labels[match(row_ids_in_plot_order, rownames(nes_mat))]
+cols_in_plot_order <- colnames(nes_mat)[col_idx]
+
+row_labels_in_plot_order
+cols_in_plot_order
+
+```
+
+```{r}
+library(dplyr)
+
+t_pathways_export <- fgsea_tbl %>%
+  mutate(leadingEdge_genes = sapply(leadingEdge, paste, collapse = "; ")) %>%
+  select(program, pathway, NES, pval, padj, size, leadingEdge_genes) %>%
+  arrange(program, pval)
+
+write.csv(t_pathways_export, 
+          "/.../t_pathways_full.csv", 
+          row.names = FALSE)
+
+cat("Exported", nrow(t_pathways_export), "rows to CSV\n")
+```
+
+
+
+
+
+
+
+-------------------------------------------------------------
+#SFig.8F - cNMF analysis of co-varying gene program in FL Mac
+Step 1
+```{r}
+# Packages
+library(dplyr)
+library(Matrix)
+library(readr)
+library(stringr)
+library(tidyr)
+
+# --- Inputs you already have ---
+# expr:   genes x samples numeric matrix/data.frame (GeoMx counts or CPM/TPM)
+# meta:   per-sample metadata with SampleID, Status, SegmentLabel, etc.
+
+# 1) Subset to Mac in FL follicles/tumor/mantle (your code)
+meta_subset_mac <- meta %>%
+  filter(Status == "FL",
+         SegmentLabel %in% c("M1","M2"))
+
+expr_subset_mac <- expr[, meta_subset_mac$SampleID, drop = FALSE]
+expr_subset_mac <- expr_subset_mac[, match(meta_subset_mac$SampleID, colnames(expr_subset_mac)), drop = FALSE]
+
+# 2) (Recommended) keep reasonably expressed genes
+#    - keep genes with counts > 0 in at least, say, 5% of samples
+min_prop <- 0.05
+keep_genes <- rowSums(expr_subset_mac > 0, na.rm = TRUE) >= (ncol(expr_subset_mac) * min_prop)
+expr_subset_mac <- expr_subset_mac[keep_genes, , drop = FALSE]
+
+# 3) Make sure everything is non-negative and numeric
+stopifnot(all(expr_subset_mac >= 0, na.rm = TRUE))
+expr_subset_mac <- as.matrix(expr_subset_mac)
+storage.mode(expr_subset_mac) <- "double"
+
+#4)
+# Safety: clamp tiny negatives (if any normalization produced them)
+expr_subset_mac[expr_subset_mac < 0] <- 0
+
+# If duplicated gene names exist, collapse (here using max; swap to sum/mean if you prefer)
+if (any(duplicated(rownames(expr_subset_mac)))) {
+  expr_subset_mac <- as.data.frame(expr_subset_mac) |>
+    tibble::rownames_to_column("gene") |>
+    group_by(gene) |>
+    summarize(across(everything(), max), .groups = "drop") |>
+    tibble::column_to_rownames("gene") |>
+    as.matrix()
+}
+
+# Drop all-zero genes/samples
+expr_subset_mac <- expr_subset_mac[rowSums(expr_subset_mac) > 0, , drop = FALSE]
+expr_subset_mac <- expr_subset_mac[, colSums(expr_subset_mac) > 0, drop = FALSE]
+
+# cNMF wants rows = samples, cols = genes. Use your normalized matrix for BOTH counts and tpm.
+norm_samples_x_genes <- t(expr_subset_mac)
+
+dir.create("cnmf_out", showWarnings = FALSE)
+
+# Write files (same normalized matrix for both)
+write_tsv(
+  as.data.frame(norm_samples_x_genes) |>
+    tibble::rownames_to_column("cell"),
+  "/.../cnmf_out/mac_counts.tsv"
+)
+write_tsv(
+  as.data.frame(norm_samples_x_genes) |>
+    tibble::rownames_to_column("cell"),
+  "/.../cnmf_out/mac_tpm.tsv"
+)
+
+# Minimal sample annotation to re-join later (tweak patient column name if needed)
+candidate_patient_cols <- c("patient_id","Patient","CaseID","Case","Subject")
+has_patient <- candidate_patient_cols[candidate_patient_cols %in% names(meta_subset_mac)]
+meta_mac_min <- meta_subset_mac |>
+  transmute(
+    SampleID,
+    patient_id = if (length(has_patient)) .data[[has_patient[1]]] else NA_character_,
+    SegmentLabel,
+    Status
+  )
+write_tsv(meta_mac_min, "/.../cnmf_out/mac_meta.tsv")
+
+```
+
+Step 2: run cNMF in command (check python script)
+
+Step3: continue in R after getting the spectra and usage
+```{r}
+suppressPackageStartupMessages({
+  library(dplyr); library(readr); library(tidyr); library(stringr)
+  library(ggplot2); library(pheatmap); library(forcats)
+})
+
+# --- INPUTS (set these) ---
+OUT <- "/.../cnmf_out"
+NAME <- "mac_cNMF_n200_KL"
+K <- 10 #choose optimal k based on plot
+DT <- "0_005"
+spectra_fp <- file.path(OUT, NAME, sprintf("mac_cNMF_n200_KL.gene_spectra_score.k_%d.dt_%s.txt", K, DT))
+TOPN <- 30
+
+# --- LOAD SPECTRA ---
+S <- readr::read_tsv(spectra_fp, show_col_types = FALSE)
+if (!"gene" %in% names(S)) names(S)[1] <- "gene"
+
+prog_cols <- names(S)[grepl("^Component_|^Program_|^[Pp]\\d+$", names(S))]
+if (!length(prog_cols)) prog_cols <- names(S)[2:(min(ncol(S), K+1))]
+
+S_long <- S %>% tidyr::pivot_longer(-gene, names_to = "program", values_to = "score")
+
+# Map to P1..PK robustly (no select())
+prog_map <- tibble::tibble(orig = unique(S_long$program),
+                           program = paste0("P", seq_along(unique(S_long$program))))
+S_long <- S_long %>%
+  dplyr::left_join(prog_map, by = c("program" = "orig")) %>%
+  # keep only needed columns without using select()
+  { data.frame(gene = .$gene, program = .$program.y, score = .$score, check.names = FALSE) }
+
+# ----- SAFE LABEL HANDLING -----
+# Use user-provided `labels` only if it's a data.frame/list with the right columns.
+use_user_labels <- exists("labels", inherits = FALSE) &&
+                   !is.function(labels) &&
+                   (is.data.frame(labels) || is.list(labels)) &&
+                   all(c("program","label") %in% names(labels))
+
+if (use_user_labels) {
+  lab_tbl <- data.frame(program = labels$program, label = labels$label, check.names = FALSE)
+} else {
+  lab_tbl <- data.frame(program = prog_map$program, label = prog_map$program, check.names = FALSE)
+}
+S_long <- S_long %>% dplyr::left_join(lab_tbl, by = "program")
+
+
+```
+
+#Create S-long
+```{r}
+# ==== FORCE "row-1 are gene names, rows=programs" loader and build S_long ====
+suppressPackageStartupMessages({
+  library(readr); library(dplyr); library(tidyr); library(tibble); library(stringr)
+})
+
+stopifnot(file.exists(spectra_fp))
+
+# 1) Detect delimiter by counting separators on the first line
+first_line <- readr::read_lines(spectra_fp, n_max = 1)
+delim <- if (str_count(first_line, "\t") >= str_count(first_line, ",")) "\t" else ","
+
+# 2) Read with NO headers
+D <- readr::read_delim(spectra_fp, delim = delim, col_names = FALSE, show_col_types = FALSE, guess_max = 1e6)
+D <- tibble::as_tibble(D)
+
+# 3) Promote first row to column names (genes), set first column name to 'program'
+hdr <- as.character(D[1, , drop = TRUE])
+if (length(hdr) < 2) stop("File appears to have <2 columns after raw read.")
+hdr[1] <- "program"
+names(D) <- hdr
+D <- D[-1, , drop = FALSE]
+
+# 4) Coerce all gene columns to numeric; keep 'program' as character
+if (!"program" %in% names(D)) names(D)[1] <- "program"
+gene_cols <- setdiff(names(D), "program")
+D <- D %>%
+  dplyr::mutate(program = as.character(program))
+D[gene_cols] <- lapply(D[gene_cols], function(x) suppressWarnings(as.numeric(as.character(x))))
+
+# 5) Tidy to long format: (program, gene, score) → map program to P1..PK
+S_long <- D %>%
+  tidyr::pivot_longer(cols = dplyr::all_of(gene_cols), names_to = "gene", values_to = "score") %>%
+  dplyr::mutate(gene = as.character(gene),
+                score = as.numeric(score),
+                program = as.character(program))
+
+# If program names are just row indices, standardize to P1..PK
+prog_levels <- unique(S_long$program)
+prog_map <- tibble::tibble(orig = prog_levels, program = paste0("P", seq_along(prog_levels)))
+S_long <- S_long %>%
+  dplyr::left_join(prog_map, by = c("program" = "orig")) %>%
+  dplyr::transmute(gene, program, score)
+
+# 6) Basic sanity checks
+cat("Unique genes:", length(unique(S_long$gene)), "\n")
+cat("Programs:", paste(head(sort(unique(S_long$program)), 10), collapse = ", "),
+    if (length(unique(S_long$program)) > 10) "...", "\n")
+cat("Non-NA scores:", sum(is.finite(S_long$score)), "\n")
+
+stopifnot(length(unique(S_long$gene)) > 100, length(unique(S_long$program)) >= 2)
+
+```
+
+#Run enrichment
+```{r}
+# optional: make programs P1..P8
+if (!all(grepl("^P\\d+$", S_long$program))) {
+  lvl <- unique(S_long$program)
+  S_long <- S_long |>
+    dplyr::left_join(
+      tibble::tibble(orig = lvl, program_std = paste0("P", seq_along(lvl))),
+      by = c("program" = "orig")
+    ) |>
+    dplyr::mutate(program = program_std) |>
+    dplyr::select(-program_std)
+}
+
+```
+
+```{r}
+suppressPackageStartupMessages({
+  library(dplyr); library(tidyr); library(tibble)
+  library(msigdbr); library(fgsea); library(pheatmap); library(purrr)
+  library(stringr)
+})
+
+# ============================================================
+# 1) Gene sets (human)
+# ============================================================
+species <- "Homo sapiens"
+
+m_gobp <- msigdbr(species = species, category = "C5", subcategory = "GO:BP")
+m_h    <- msigdbr(species = species, category = "H")
+m_r    <- msigdbr(species = species, category = "C2", subcategory = "CP:REACTOME")
+m_kegg <- msigdbr(species = species, category = "C2", subcategory = "CP:KEGG_LEGACY")
+m_wiki <- msigdbr(species = species, category = "C2", subcategory = "CP:WIKIPATHWAYS")
+m_gomf <- msigdbr(species = species, category = "C5", subcategory = "GO:MF")
+
+all_sets <- dplyr::bind_rows(m_gobp, m_h, m_r, m_wiki, m_gomf, m_kegg)
+pathways <- split(toupper(all_sets$gene_symbol), all_sets$gs_name)
+
+# ============================================================
+# 1b) NEW: Keyword filter to restrict to B-cell-relevant pathways
+# ============================================================
+keywords <- c(keywords <- c(
+  "MACROPHAGE", "MONOCYTE", "MYELOID", "MICROGLIA",
+  "KUPFFER", "ALVEOLAR",
+  "PHAGOCYT", "PHAGOLYSOSOME", "LYSOSOME",
+  "SCAVENGER", "FOAM CELL", "C1Q", "COMPLEMENT",
+  "CLEARANCE", "APOPTOTIC", "ENGULFMENT",
+  "FC.GAMMA", "FC RECEPTOR",
+  "INNATE", "TOLL", "TLR", "INFLAMMASOME",
+  "IL4", "IL13", "IL10", "TGFB", "STAT6",
+  "REPAIR", "REMODELING", "WOUND HEALING",
+  "TISSUE RESIDENT", "HOMEOSTASIS",
+  "LIPID", "CHOLESTEROL", "FATTY ACID",
+  "CSF1", "CSF1R", "OXIDATIVE STRESS"
+)
+)
+
+keep_names <- names(pathways)[str_detect(toupper(names(pathways)), paste(keywords, collapse = "|"))]
+pathways <- pathways[keep_names]
+
+cat("Pathways remaining after keyword filtering:", length(pathways), "\n")
+
+# ============================================================
+# 2) Signed ranks (z within each program)
+# ============================================================
+S_long <- S_long |> dplyr::mutate(gene = toupper(gene))
+ranks_list <- S_long |>
+  dplyr::group_by(program, gene) |>
+  dplyr::summarise(score = max(score), .groups = "drop") |>
+  dplyr::group_by(program) |>
+  dplyr::mutate(score_z = as.numeric(scale(score))) |>
+  dplyr::summarise(ranks = list(stats::setNames(score_z, gene)), .groups = "drop")
+
+# ============================================================
+# 3) Keep pathways with some overlap, choose adaptive minSize
+# ============================================================
+gene_univ <- unique(S_long$gene)
+overlaps  <- vapply(pathways, function(g) sum(g %in% gene_univ), integer(1))
+keep      <- names(pathways)[overlaps >= 3]
+if (!length(keep)) keep <- names(pathways)[overlaps >= 1]
+pathways  <- pathways[keep]; overlaps <- overlaps[keep]
+stopifnot(length(pathways) > 0)
+minSize_adapt <- max(3, min(25, as.integer(stats::quantile(overlaps, 0.10, names = FALSE))))
+maxSize_adapt <- 2000
+
+# ============================================================
+# 4) Run FGSEA per program
+# ============================================================
+run_fgsea <- function(minS) {
+  spl <- split(ranks_list, ranks_list$program)
+  purrr::map(spl, function(df) {
+    stats_vec <- df$ranks[[1]]
+    stats_vec <- stats::setNames(as.numeric(stats_vec), names(stats_vec))
+    stats_vec <- sort(stats_vec, decreasing = TRUE)
+    fgsea(pathways = pathways, stats = stats_vec,
+          nperm = 50000, minSize = minS, maxSize = maxSize_adapt)
+  })
+}
+
+res_list <- run_fgsea(minSize_adapt)
+
+if (all(vapply(res_list, nrow, 0L) == 0L) && minSize_adapt > 10) res_list <- run_fgsea(10)
+if (all(vapply(res_list, nrow, 0L) == 0L) && minSize_adapt > 5)  res_list <- run_fgsea(5)
+if (all(vapply(res_list, nrow, 0L) == 0L) && minSize_adapt > 3)  res_list <- run_fgsea(3)
+
+fgsea_tbl <- purrr::imap_dfr(res_list, ~ dplyr::mutate(.x, program = .y)) %>%
+  dplyr::arrange(padj, pval)
+
+print(utils::head(fgsea_tbl[, c("program","pathway","size","NES","pval","padj")]))
+```
+
+
+#directly to pdf (final NES plot)
+```{r}
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(stringr)
+  library(tibble)
+  library(pheatmap)
+  library(grid)
+})
+
+# ============================================================
+# Output file
+# ============================================================
+pdf_file <- "/.../mac_cNMF.pdf"
+
+# ============================================================
+# 6) Select pathways using p-value cutoff
+# ============================================================
+p_cut <- 0.01
+sig_tbl <- fgsea_tbl %>%
+  dplyr::filter(is.finite(pval), pval < p_cut) %>%
+  dplyr::select(program, pathway, NES, pval, padj) %>%
+  dplyr::mutate(rank_metric = pval)
+
+use_tbl <- if (nrow(sig_tbl)) sig_tbl else {
+  message(sprintf("No pval < %.2f; showing top by raw p-value per program (k=10).", p_cut))
+  fgsea_tbl %>%
+    dplyr::filter(is.finite(pval)) %>%
+    dplyr::select(program, pathway, NES, pval, padj) %>%
+    dplyr::mutate(rank_metric = pval)
+}
+
+top_k <- 10
+top_paths <- use_tbl %>%
+  dplyr::group_by(program) %>%
+  dplyr::slice_min(order_by = rank_metric, n = top_k, with_ties = FALSE) %>%
+  dplyr::ungroup() %>%
+  dplyr::pull(pathway) %>% unique()
+
+# ============================================================
+# 0) Build nes_wide
+# ============================================================
+nes_wide <- fgsea_tbl %>%
+  dplyr::filter(pathway %in% use_tbl$pathway) %>%
+  dplyr::mutate(
+    program = factor(program, levels = sort(unique(fgsea_tbl$program)))
+  ) %>%
+  dplyr::distinct(program, pathway, .keep_all = TRUE) %>%
+  dplyr::select(program, pathway, NES) %>%
+  tidyr::pivot_wider(
+    names_from = program,
+    values_from = NES,
+    values_fill = NA_real_
+  )
+
+# ============================================================
+# 1) Make display labels (with wrapping) and stable internal IDs
+# ============================================================
+row_labels <- nes_wide$pathway %>%
+  stringr::str_replace_all("^GOBP_|^REACTOME_|^HALLMARK_|^WP_|^GOMF_|^KEGG_", "") %>%
+  stringr::str_replace_all("_", " ") %>%
+  stringr::str_to_sentence() %>%
+  stringr::str_wrap(width = 45)
+
+row_ids <- make.unique(nes_wide$pathway, sep = "__id")
+
+# ============================================================
+# 2) Build matrix and keep labels synchronized
+# ============================================================
+nes_mat <- as.matrix(
+  nes_wide[, setdiff(names(nes_wide), "pathway"), drop = FALSE]
+)
+keep <- rowSums(is.finite(nes_mat)) > 0
+nes_mat    <- nes_mat[keep, , drop = FALSE]
+row_labels <- row_labels[keep]
+row_ids    <- row_ids[keep]
+stopifnot(nrow(nes_mat) > 0, ncol(nes_mat) > 0)
+rownames(nes_mat) <- row_ids
+
+nes_mat[!is.finite(nes_mat)] <- 0
+
+# ============================================================
+# 3) Close any leftover open devices before plotting
+# ============================================================
+dev.list()
+while (dev.cur() > 1) dev.off()
+
+# ============================================================
+# 4) Generate heatmap (capture only)
+# ============================================================
+hp <- pheatmap::pheatmap(
+  nes_mat,
+  labels_row = row_labels,
+  cluster_rows = nrow(nes_mat) >= 2,
+  cluster_cols = ncol(nes_mat) >= 2,
+  na_col = "grey90",
+  display_numbers = FALSE,
+  main = "Top pathways per program (pval < 0.05, up to 10 each)",
+  color = colorRampPalette(c("navy", "white", "firebrick3"))(100),
+  border_color = NA,
+  fontsize = 10,
+  fontsize_row = 7,
+  fontsize_col = 10,
+  silent = TRUE
+)
+
+# ============================================================
+# 5) Save to PDF with automatic sizing (wider to fit wrapped labels)
+# ============================================================
+pdf_width  <- max(14, 6 + ncol(nes_mat) * 1.0)
+pdf_height <- max(12, 2 + nrow(nes_mat) * 0.4)
+
+pdf(
+  file = pdf_file,
+  width = pdf_width,
+  height = pdf_height,
+  onefile = FALSE
+)
+grid::grid.newpage()
+grid::grid.draw(hp$gtable)
+dev.off()
+
+dev.list()  # should return NULL - confirms device closed cleanly
+
+message(
+  "Heatmap saved to: ", pdf_file,
+  "\nWidth: ", round(pdf_width, 1), " inches",
+  "\nHeight: ", round(pdf_height, 1), " inches"
+)
+
+# ============================================================
+# 6) Extract row/column order used by pheatmap (optional inspection)
+# ============================================================
+row_idx <- if (!is.null(hp$tree_row)) hp$tree_row$order else seq_len(nrow(nes_mat))
+col_idx <- if (!is.null(hp$tree_col)) hp$tree_col$order else seq_len(ncol(nes_mat))
+
+row_ids_in_plot_order <- rownames(nes_mat)[row_idx]
+row_labels_in_plot_order <- row_labels[match(row_ids_in_plot_order, rownames(nes_mat))]
+cols_in_plot_order <- colnames(nes_mat)[col_idx]
+
+row_labels_in_plot_order
+cols_in_plot_order
+
+```
+
+```{r}
+library(dplyr)
+
+t_pathways_export <- fgsea_tbl %>%
+  mutate(leadingEdge_genes = sapply(leadingEdge, paste, collapse = "; ")) %>%
+  select(program, pathway, NES, pval, padj, size, leadingEdge_genes) %>%
+  arrange(program, pval)
+
+write.csv(t_pathways_export, 
+          "/.../mac_pathways_full.csv", 
+          row.names = FALSE)
+
+cat("Exported", nrow(t_pathways_export), "rows to CSV\n")
+```
+
+
+
+
+
+------------------------------------------------------------
+#Fig.6G - B cell, Macrophage, and T cell program correlation
+#Tcell program usage
+```{r}
+suppressPackageStartupMessages({
+  library(data.table); library(dplyr); library(stringr)
+  library(tidyr); library(GSVA); library(ggplot2); library(ggpubr)
+})
+
+# ============================================================
+# STEP 1: Build gene sets from top N genes per program
+# (macrophage gene spectra score file, k=10)
+# ============================================================
+ranked_path_t <- "/.../cnmf_out/t_cNMF_n200_KL/t_cNMF_n200_KL.gene_spectra_score.k_10.dt_0_005.txt"
+top_n <- 125
+
+DT_t <- fread(ranked_path_t, header = TRUE) %>% as_tibble()
+prog_col <- 1
+gene_cols <- 2:ncol(DT_t)
+
+col_genes_t <- toupper(names(DT_t)[gene_cols])
+prog_names_in_t <- DT_t[[prog_col]]
+
+gene_sets_raw_t <- lapply(seq_len(nrow(DT_t)), function(i) {
+  v <- as.numeric(DT_t[i, gene_cols])
+  ord <- order(v, decreasing = TRUE, na.last = NA)
+  head(col_genes_t[ord], top_n)
+})
+names(gene_sets_raw_t) <- make.unique(as.character(prog_names_in_t))
+
+# ============================================================
+# STEP 2: Harmonize T cell expression matrix
+# ============================================================
+expr_subset_t <- as.matrix(expr_subset_t)
+rownames(expr_subset_t) <- toupper(rownames(expr_subset_t))
+present_genes_t <- rownames(expr_subset_t)
+
+gene_sets_t <- lapply(gene_sets_raw_t, function(g) intersect(g, present_genes_t))
+gene_sets_t <- gene_sets_t[sapply(gene_sets_t, length) >= 5]
+
+```
+
+```{r}
+# ============================================================
+# STEP 3: Match/reorder expression matrix to metadata, run GSVA
+# ============================================================
+missing_samples_t <- setdiff(meta_subset_t$SampleID, colnames(expr_subset_t))
+if (length(missing_samples_t)) stop("Missing SampleIDs: ", paste(missing_samples_t, collapse=", "))
+
+expr_subset_t <- expr_subset_t[, meta_subset_t$SampleID, drop = FALSE]
+
+gpar_t <- gsvaParam(exprData = expr_subset_t, geneSets = gene_sets_t,
+                       kcdf = "Gaussian", minSize = 5, maxSize = 5000)
+gsva_scores_t <- gsva(gpar_t)
+if (!is.matrix(gsva_scores_t)) {
+  gsva_scores_t <- as.matrix(SummarizedExperiment::assay(gsva_scores_t))
+}
+
+# Sanity check: should show 25 samples (13 M1 + 12 M2)
+cat("GSVA output samples:", ncol(gsva_scores_t), "\n")
+print(table(str_extract(colnames(gsva_scores_t), "(CD4T|CD8T)$"), useNA = "always"))
+```
+
+```{r}
+
+# ============================================================
+# STEP 4: Reshape, extract core_id and polarization
+# ============================================================
+gsva_df_t_check <- as.data.frame(t(gsva_scores_t))
+gsva_df_t_check$SampleID <- rownames(gsva_df_t_check)
+
+gsva_df_t_check <- gsva_df_t_check %>%
+  mutate(
+    core_id = str_remove(SampleID, "_(CD4T|CD8T)$"),
+    polarization = str_extract(SampleID, "(CD4T|CD8T)$")
+  )
+
+program_cols_t <- setdiff(names(gsva_df_t_check), c("SampleID", "core_id", "polarization"))
+```
+
+```{r}
+# ============================================================
+# STEP 5: Aggregate to core level (average across CD4T/CD8T)
+# ============================================================
+gsva_core_level_t <- gsva_df_t_check %>%
+  filter(!is.na(polarization)) %>%
+  group_by(core_id) %>%
+  summarise(across(all_of(program_cols_t), mean, na.rm = TRUE), .groups = "drop")
+```
+
+```{r}
+# ============================================================
+# STEP 6: Rename columns with "T_" prefix for cross-cell-type table
+# ============================================================
+t_scores <- gsva_core_level_t %>%
+  rename_with(~ paste0("Tcell_", .), -core_id)
+
+# Final sanity check
+cat("Final Tcell_scores: ", nrow(t_scores), "cores,",
+    ncol(t_scores) - 1, "programs\n")
+head(t_scores)
+```
+
+
+#Mac program usage
+```{r}
+suppressPackageStartupMessages({
+  library(data.table); library(dplyr); library(stringr)
+  library(tidyr); library(GSVA); library(ggplot2); library(ggpubr)
+})
+
+# ============================================================
+# STEP 1: Build gene sets from top N genes per program
+# (macrophage gene spectra score file, k=10)
+# ============================================================
+ranked_path_mac <- "/.../cnmf_out/mac_cNMF_n200_KL/mac_cNMF_n200_KL.gene_spectra_score.k_10.dt_0_001.txt"
+top_n <- 125
+
+DT_mac <- fread(ranked_path_mac, header = TRUE) %>% as_tibble()
+prog_col <- 1
+gene_cols <- 2:ncol(DT_mac)
+
+col_genes_mac <- toupper(names(DT_mac)[gene_cols])
+prog_names_in_mac <- DT_mac[[prog_col]]
+
+gene_sets_raw_mac <- lapply(seq_len(nrow(DT_mac)), function(i) {
+  v <- as.numeric(DT_mac[i, gene_cols])
+  ord <- order(v, decreasing = TRUE, na.last = NA)
+  head(col_genes_mac[ord], top_n)
+})
+names(gene_sets_raw_mac) <- make.unique(as.character(prog_names_in_mac))
+
+# ============================================================
+# STEP 2: Harmonize macrophage expression matrix
+# ============================================================
+expr_subset_mac <- as.matrix(expr_subset_mac)
+rownames(expr_subset_mac) <- toupper(rownames(expr_subset_mac))
+present_genes_mac <- rownames(expr_subset_mac)
+
+gene_sets_mac <- lapply(gene_sets_raw_mac, function(g) intersect(g, present_genes_mac))
+gene_sets_mac <- gene_sets_mac[sapply(gene_sets_mac, length) >= 5]
+
+```
+
+```{r}
+# ============================================================
+# STEP 3: Match/reorder expression matrix to metadata, run GSVA
+# ============================================================
+missing_samples_mac <- setdiff(meta_subset_mac$SampleID, colnames(expr_subset_mac))
+if (length(missing_samples_mac)) stop("Missing SampleIDs: ", paste(missing_samples_mac, collapse=", "))
+
+expr_subset_mac <- expr_subset_mac[, meta_subset_mac$SampleID, drop = FALSE]
+
+gpar_mac <- gsvaParam(exprData = expr_subset_mac, geneSets = gene_sets_mac,
+                       kcdf = "Gaussian", minSize = 5, maxSize = 5000)
+gsva_scores_mac <- gsva(gpar_mac)
+if (!is.matrix(gsva_scores_mac)) {
+  gsva_scores_mac <- as.matrix(SummarizedExperiment::assay(gsva_scores_mac))
+}
+
+# Sanity check: should show 25 samples (13 M1 + 12 M2)
+cat("GSVA output samples:", ncol(gsva_scores_mac), "\n")
+print(table(str_extract(colnames(gsva_scores_mac), "(M1|M2)$"), useNA = "always"))
+```
+
+```{r}
+
+# ============================================================
+# STEP 4: Reshape, extract core_id and polarization
+# ============================================================
+gsva_df_mac_check <- as.data.frame(t(gsva_scores_mac))
+gsva_df_mac_check$SampleID <- rownames(gsva_df_mac_check)
+
+gsva_df_mac_check <- gsva_df_mac_check %>%
+  mutate(
+    core_id = str_remove(SampleID, "_(M1|M2)$"),
+    polarization = str_extract(SampleID, "(M1|M2)$")
+  )
+
+program_cols_mac <- setdiff(names(gsva_df_mac_check), c("SampleID", "core_id", "polarization"))
+```
+
+```{r}
+# ============================================================
+# STEP 5: Aggregate to core level (average across M1/M2)
+# ============================================================
+gsva_core_level_mac <- gsva_df_mac_check %>%
+  filter(!is.na(polarization)) %>%
+  group_by(core_id) %>%
+  summarise(across(all_of(program_cols_mac), mean, na.rm = TRUE), .groups = "drop")
+```
+
+
+```{r}
+# ============================================================
+# STEP 6: Rename columns with "Mac_" prefix for cross-cell-type table
+# ============================================================
+macrophage_scores <- gsva_core_level_mac %>%
+  rename_with(~ paste0("Mac_", .), -core_id)
+
+# Final sanity check
+cat("Final macrophage_scores: ", nrow(macrophage_scores), "cores,",
+    ncol(macrophage_scores) - 1, "programs\n")
+head(macrophage_scores)
+```
+
+
+#Tumor program usage
+```{r}
+suppressPackageStartupMessages({
+  library(data.table); library(dplyr); library(stringr)
+  library(tidyr); library(GSVA); library(ggplot2); library(ggpubr)
+})
+
+# ============================================================
+# STEP 1: Build gene sets from top N genes per program (B cell gene spectra file)
+# ============================================================
+ranked_path <- "/.../cnmf_out/Bcells_cNMF_n200_KL/Bcells_cNMF_n200_KL.gene_spectra_score.k_10.dt_0_005.txt"
+top_n <- 125
+
+DT <- fread(ranked_path, header = TRUE) %>% as_tibble()
+prog_col <- 1
+gene_cols <- 2:ncol(DT)
+
+col_genes <- toupper(names(DT)[gene_cols])
+prog_names_in <- DT[[prog_col]]
+
+gene_sets_raw <- lapply(seq_len(nrow(DT)), function(i) {
+  v <- as.numeric(DT[i, gene_cols])
+  ord <- order(v, decreasing = TRUE, na.last = NA)
+  head(col_genes[ord], top_n)
+})
+names(gene_sets_raw) <- make.unique(as.character(prog_names_in))
+
+# ============================================================
+# STEP 2: Harmonize expression matrix
+# ============================================================
+expr_subset_b <- as.matrix(expr_subset_b)
+rownames(expr_subset_b) <- toupper(rownames(expr_subset_b))
+present_genes <- rownames(expr_subset_b)
+
+gene_sets <- lapply(gene_sets_raw, function(g) intersect(g, present_genes))
+gene_sets <- gene_sets[sapply(gene_sets, length) >= 5]
+
+# ============================================================
+# STEP 3: Run GSVA on ROI-level (compartment-level) expression
+# ============================================================
+missing_samples <- setdiff(meta_subset_b$SampleID, colnames(expr_subset_b))
+if (length(missing_samples)) stop("Missing SampleIDs: ", paste(missing_samples, collapse=", "))
+
+expr_subset_b <- expr_subset_b[, meta_subset_b$SampleID, drop = FALSE]
+
+gpar <- gsvaParam(exprData = expr_subset_b, geneSets = gene_sets,
+                   kcdf = "Gaussian", minSize = 5, maxSize = 5000)
+gsva_scores <- gsva(gpar)
+if (!is.matrix(gsva_scores)) gsva_scores <- as.matrix(SummarizedExperiment::assay(gsva_scores))
+
+# ============================================================
+# STEP 4: Aggregate GSVA scores to CORE level (mean across Follicle/Mantle/Tumor)
+# ============================================================
+gsva_df <- as.data.frame(t(gsva_scores))
+gsva_df$SampleID <- rownames(gsva_df)
+
+gsva_df <- gsva_df %>%
+  mutate(core_id = str_remove(SampleID, "_(Follicle|Mantle|Tumor)$"))
+
+program_cols <- setdiff(names(gsva_df), c("SampleID", "core_id"))
+
+gsva_core_level <- gsva_df %>%
+  group_by(core_id) %>%
+  summarise(across(all_of(program_cols), mean, na.rm = TRUE), .groups = "drop")
+
+# ============================================================
+# STEP 5 (NEW): Rename with "Bcell_" prefix, ready for cross-cell-type join
+# ============================================================
+b_scores <- gsva_core_level %>%
+  rename_with(~ paste0("Bcell_", .), -core_id)
+
+# Sanity check
+nrow(b_scores)  # should be 13
+head(b_scores)
+```
+
+
+Combine Tumor + Mac + T scores then correlate with heatmap
+```{r}
+combined_scores_all <- b_scores %>%
+  left_join(macrophage_scores, by = "core_id") %>%
+  left_join(t_scores, by = "core_id")
+
+score_cols_all <- setdiff(names(combined_scores_all), "core_id")
+score_mat_all <- as.matrix(combined_scores_all[, score_cols_all])
+
+cor_mat_all <- cor(score_mat_all, method = "spearman", use = "pairwise.complete.obs")
+
+cell_type_annotation_all <- data.frame(
+  CellType = case_when(
+    grepl("^Bcell_", score_cols_all) ~ "B cell",
+    grepl("^Mac_", score_cols_all) ~ "Macrophage",
+    grepl("^Tcell_", score_cols_all) ~ "T cell"
+  )
+)
+rownames(cell_type_annotation_all) <- score_cols_all
+
+hp_cor_all <- pheatmap::pheatmap(
+  cor_mat_all,
+  annotation_row = cell_type_annotation_all,
+  annotation_col = cell_type_annotation_all,
+  clustering_method = "complete",
+  main = "B cell, Macrophage, and T cell program correlation (Spearman)",
+  color = colorRampPalette(c("navy", "white", "firebrick3"))(100),
+  border_color = NA,
+  fontsize_row = 6,
+  fontsize_col = 6
+)
+```
+
+Hierarchical clustering (for checking which programs cluster together)
+```{r}
+library(dplyr)
+
+for (k_try in c(4, 5, 6, 7)) {
+  clusters_try <- cutree(hp_cor_all$tree_row, k = k_try)
+  
+  cluster_df <- data.frame(program = names(clusters_try), cluster = clusters_try) %>%
+    arrange(cluster) %>%
+    group_by(cluster) %>%
+    summarise(members = paste(program, collapse = ", "))
+  
+  cat("\n========== k =", k_try, "==========\n")
+  for (i in seq_len(nrow(cluster_df))) {
+    cat("Cluster", cluster_df$cluster[i], ":", cluster_df$members[i], "\n")
+  }
+}
+```
+
+
+
+
+
+--------------------------------------------------------------------
+#Fig.6H/SFig.8C - cNMF covarying cluster score by Galectin-8L status
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(ggpubr)
+
+# ============================================================
+# STEP 1: Build Gal8 mapping table (binary High/Low) - already established
+# ============================================================
+core_gal8_mapping <- tibble::tribble(
+  ~SampleID,          ~Gal8,
+  "FL_TMA_1_A2",       "Low",
+  "FL_TMA_1_A3",       "Low",
+  "FL_TMA_1_A4",       "Low",
+  "FL_TMA_1_A8",       "High",
+  "FL_TMA_1_A14",      "High",
+  "FL_TMA_1_A15",      "High",
+  "FL_TMA_1_A16",      "Low",
+  "FL_TMA_1_A17",      "Low",
+  "FL_TMA_2_B2",       "High",
+  "FL_TMA_2_B4",       "High",
+  "FL_TMA_2_B5",       "High",
+  "FL_TMA_2_B11",      "Low",
+  "FL_TMA_2_B12",      "Low"
+)
+
+stopifnot(all(core_gal8_mapping$Gal8 %in% c("High", "Low")))
+
+# ============================================================
+# STEP 2: Build Gal8_value lookup table (continuous)
+# ============================================================
+gal8_value_lookup <- tibble::tribble(
+  ~core_id,            ~Gal8_value,
+  "FL_TMA_1_A2",       0.003357696,
+  "FL_TMA_1_A3",       0.003357696,
+  "FL_TMA_1_A4",       0.002835712,
+  "FL_TMA_1_A8",       0.004525214,
+  "FL_TMA_1_A14",      0.004124729,
+  "FL_TMA_1_A15",      0.005992130,
+  "FL_TMA_1_A16",      0.003435244,
+  "FL_TMA_1_A17",      0.003425244,
+  "FL_TMA_2_B2",       0.003871115,
+  "FL_TMA_2_B4",       0.008931234,
+  "FL_TMA_2_B5",       0.006200649,
+  "FL_TMA_2_B11",      0.001793162,
+  "FL_TMA_2_B12",      0.001793162
+)
+
+# ============================================================
+# STEP 3: Combined score table (B cell + macrophage + T cell)
+# ============================================================
+combined_scores_all <- b_scores %>%
+  left_join(macrophage_scores, by = "core_id") %>%
+  left_join(t_scores, by = "core_id")
+
+# ============================================================
+# STEP 4: Define Cluster 3 score: Bcell_5, Bcell_8, Mac_2, Tcell_3
+# ============================================================
+cluster3_cols <- c("Bcell_5", "Bcell_8", "Mac_2", "Tcell_3")
+
+#Change to other cluster
+#Cluster1 = c("Bcell_1", "Bcell_2", "Bcell_7", "Bcell_9", "Bcell_10", "Mac_5", "Tcell_2", "Tcell_7"),
+#Cluster2 = c("Bcell_3", "Bcell_6", "Mac_9", "Tcell_6", "Tcell_10"),
+
+combined_scores_all <- combined_scores_all %>%
+  rowwise() %>%
+  mutate(Cluster4_score = mean(c_across(all_of(cluster3_cols)), na.rm = TRUE)) %>%
+  ungroup()
+
+# ============================================================
+# STEP 5: Join with BOTH Gal8 classification (binary) and Gal8_value (continuous)
+# ============================================================
+combined_scores_all <- combined_scores_all %>%
+  select(-any_of(c("Gal8", "Gal8_value"))) %>%
+  left_join(core_gal8_mapping, by = c("core_id" = "SampleID")) %>%
+  left_join(gal8_value_lookup, by = "core_id")
+
+cat("Cores with missing Gal8 label:", sum(is.na(combined_scores_all$Gal8)), "\n")
+cat("Cores with missing Gal8_value:", sum(is.na(combined_scores_all$Gal8_value)), "\n")
+
+# ============================================================
+# STEP 6a: Binary group plot
+# ============================================================
+p_cluster3_binary <- ggplot(combined_scores_all, aes(x = Gal8, y = Cluster3_score, fill = Gal8)) +
+  geom_violin(trim = FALSE, alpha = 0.7, scale = "width") +
+  geom_boxplot(width = 0.15, outlier.shape = NA, alpha = 0.65) +
+  geom_jitter(width = 0.1, size = 2, alpha = 0.8) +
+  stat_compare_means(method = "wilcox.test", label = "p.format", size = 4) +
+  scale_fill_manual(values = c("Low"="#8caad9","High"="#d99393")) +
+  theme_bw(base_size = 12) +
+  labs(x = "Galectin-8L group", y = "Cluster 3 score (Bcell_5, Bcell_8, Mac_2, Tcell_3)",
+       title = "Tumor-Macrophage-T cell hotspot score by Galectin-8L status")
+print(p_cluster3_binary)
+
+# ============================================================
+# STEP 6b: Continuous scatter plot
+# ============================================================
+p_cluster4_continuous <- ggplot(combined_scores_all, aes(x = Gal8_value, y = Cluster4_score)) +
+  geom_point(size = 3, alpha = 0.8, color = "#d99393") +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linewidth = 0.5) +
+  stat_cor(method = "spearman") +
+  theme_bw(base_size = 12) +
+  labs(x = "Gal8_value (continuous)", y = "Cluster 3 score (Bcell_5, Bcell_8, Mac_2, Tcell_3)",
+       title = "Tumor-Macrophage-T cell hotspot score vs continuous Galectin-8L level")
+print(p_cluster4_continuous)
+
+# ============================================================
+# STEP 7: Stats 
+# ============================================================
+stat_cluster3_binary <- combined_scores_all %>%
+  summarise(
+    n_low = sum(Gal8=="Low", na.rm=TRUE), n_high = sum(Gal8=="High", na.rm=TRUE),
+    med_low = median(Cluster3_score[Gal8=="Low"], na.rm=TRUE),
+    med_high = median(Cluster3_score[Gal8=="High"], na.rm=TRUE),
+    p_wilcox = suppressWarnings(wilcox.test(Cluster3_score ~ Gal8)$p.value)
+  )
+print(stat_cluster3_binary)
+
+permutation_test_cor <- function(x, y, n_perm = 10000) {
+  complete_idx <- complete.cases(x, y)
+  x_c <- x[complete_idx]; y_c <- y[complete_idx]
+  observed_rho <- cor(x_c, y_c, method = "spearman")
+  set.seed(14)
+  perm_rhos <- replicate(n_perm, cor(x_c, sample(y_c), method = "spearman"))
+  p_perm <- mean(abs(perm_rhos) >= abs(observed_rho))
+  data.frame(observed_rho = observed_rho, p_permutation = p_perm)
+}
+
+permutation_test_cor(combined_scores_all$Gal8_value, combined_scores_all$Cluster3_score)
+```
