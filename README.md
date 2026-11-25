@@ -43,11 +43,11 @@ The code in this repository is designed to analyze the scGOAT-seq data (Figures 
 
 
 
-## Contact
-For inquiries regarding this repository, please contact Sizun Jiang (sjiang3@bidmc.harvard.edu) and Stephanie Yiu (syiu@bidmc.harvard.edu).
-
-
-
 ## Citation
 Please cite:
 <br>[2026-02] Preprint available on [bioRxiv](https://www.biorxiv.org/content/10.64898/2026.02.23.707224v1).<br> Basak, A., Ortiz-Cordero, C., Yiu, S. P. T., Allison, S., Sweeting, S., Shan, F., ... & Kiessling, L. (2026). Single-Cell and Spatial Methods for Multimodal Functional Glycan Profiling in Tissues. bioRxiv, 2026-02.
+
+
+
+## Contact
+If you have questions, comments, or concerns, feel free to email Sizun Jiang (sjiang3@bidmc.harvard.edu) or Stephanie Yiu (syiu@bidmc.harvard.edu). All requests and questions will be answered in a timely manner. Immediate responses may not be available.
