@@ -1,0 +1,671 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you execute code within the notebook, the results appear beneath the code. 
+
+Try executing this chunk by clicking the *Run* button within the chunk or by placing your cursor inside it and pressing *Ctrl+Shift+Enter*. 
+############################################################
+```{R}
+## Fig1.A - LiGA heatmap
+##
+## Input : Fig1A_source_data.txt  (tab-delimited)
+##         required columns: Glycan, Density, Type, Reference, ypos, logFC, xpos
+## Output: Fig1A_heatmap.pdf   (heatmap + dendrogram)
+##
+## Method
+##   * Cell value   = min(2^logFC, 70)               -> fold change, capped at 70
+##   * Colour scale = RdBu, square-root, 0-70
+##   * Best density = for each glycan, the density whose (capped) FC has the
+##                    highest variance across lectins
+##   * Columns      = ordered by xpos from the data file
+##   * Rows         = hclust(1 - Pearson r, "average") on the FC matrix
+##   * All lectins and BSA are kept (nothing is removed)
+##
+## Usage: set input_file below, or leave it NULL to pick a file interactively.
+############################################################
+
+library(tidyverse)
+library(RColorBrewer)
+library(ggdendro)
+library(patchwork)
+
+input_file <- NULL   # e.g. "/path/to/Fig1A_source_data.txt"
+# (command line: Rscript Fig1A_heatmap.R /path/to/file.txt)
+if (length(commandArgs(trailingOnly = TRUE)) > 0) input_file <- commandArgs(trailingOnly = TRUE)[1]
+max_fc     <- 70     # colour-scale cap
+
+## ---- 1. Read data ---------------------------------------------------------
+if (is.null(input_file)) input_file <- file.choose()
+input_dir  <- dirname(input_file)
+input_stem <- tools::file_path_sans_ext(basename(input_file))
+
+df <- read.delim(input_file, sep = "\t", header = TRUE, check.names = FALSE,
+                 colClasses = "character", na.strings = character(0))
+required_cols <- c("Glycan", "Density", "Type", "Reference", "ypos", "logFC", "xpos")
+missing <- setdiff(required_cols, colnames(df))
+if (length(missing) > 0) stop("Missing required columns: ", paste(missing, collapse = ", "))
+
+df <- df %>%
+  mutate(logFC = as.numeric(logFC),
+         xpos  = as.numeric(xpos),
+         FC    = pmin(2^logFC, max_fc))
+
+message("Binding targets in file: ", paste(sort(unique(df$Type)), collapse = ", "))
+
+## ---- 2. One best density per glycan --------------------------------------
+best_density <- df %>%
+  group_by(Glycan, Density) %>%
+  summarise(var_FC = var(FC, na.rm = TRUE), .groups = "drop") %>%
+  group_by(Glycan) %>%
+  slice_max(var_FC, n = 1, with_ties = FALSE) %>%
+  ungroup()
+
+best <- df %>%
+  inner_join(best_density, by = c("Glycan", "Density")) %>%
+  mutate(GlycanLabel = trimws(paste(Glycan, Density)),
+         Target      = Type)
+
+glycan_order <- best %>%
+  group_by(GlycanLabel) %>% summarise(xpos = min(xpos), .groups = "drop") %>%
+  arrange(xpos) %>% pull(GlycanLabel)
+best$GlycanLabel <- factor(best$GlycanLabel, levels = glycan_order)
+
+## ---- 3. Cluster the binding targets --------------------------------------
+fc_mat <- best %>%
+  select(Target, GlycanLabel, FC) %>% distinct() %>%
+  pivot_wider(names_from = GlycanLabel, values_from = FC) %>%
+  column_to_rownames("Target") %>% as.matrix()
+fc_mat[is.na(fc_mat)] <- 0
+fc_mat <- fc_mat[, glycan_order]
+
+hc <- hclust(as.dist(1 - cor(t(fc_mat))), method = "average")
+# ggplot draws the first factor level at the bottom; reverse so the top row is first
+best$Target <- factor(best$Target, levels = hc$labels[hc$order])
+
+## ---- 4. Plot --------------------------------------------------------------
+rdBu_cols <- rev(colorRampPalette(brewer.pal(11, "RdBu"))(255))
+
+heatmap_plot <- ggplot(best, aes(x = GlycanLabel, y = Target, fill = FC)) +
+  geom_tile() +
+  scale_fill_gradientn(colours = rdBu_cols, limits = c(0, max_fc), trans = "sqrt",
+                       breaks = c(0, 5, 10, 20, 30, 50, 70), name = "FC") +
+  scale_x_discrete(expand = c(0, 0)) +
+  scale_y_discrete(position = "right", expand = c(0, 0)) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, size = 4),
+        axis.text.y = element_text(size = 6),
+        axis.title = element_blank(),
+        panel.grid = element_blank(),
+        legend.position = "bottom",
+        legend.key.width = unit(2.5, "cm"))
+
+# dendrogram aligned to the heatmap rows
+dd  <- dendro_data(hc, type = "rectangle")
+pos <- setNames(seq_along(hc$order), hc$labels[hc$order])   # leaf index = row position
+dend_plot <- ggplot(segment(dd)) +
+  geom_segment(aes(x = y, xend = yend, y = x, yend = xend), linewidth = 0.3) +
+  scale_x_reverse(expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0.5, length(hc$order) + 0.5), expand = c(0, 0)) +
+  theme_void()
+
+# the dendrogram's bottom leaf is the first hclust label, which is the first factor level
+combined <- dend_plot + heatmap_plot + plot_layout(widths = c(0.5, 12))
+
+## ---- 5. Save --------------------------------------------------------------
+out_pdf <- file.path(input_dir, "Fig1A_heatmap.pdf")
+
+ggsave(out_pdf, combined, width = 12, height = 4)
+
+message("Saved: ", out_pdf)
+```
+
+
+
+
+```{r}
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+
+#Fig 1E
+cDNA_seurat<-readRDS("pdac_cellmix.rds")
+Idents(cDNA_seurat)<-cDNA_seurat$orig.id
+cDNA_seurat<-subset(cDNA_seurat, idents=c("H6C7","ASPC1"))
+# Generate the ridge plot
+ridge_plot <- RidgePlot(
+  cDNA_seurat, 
+  features = "Siglec7-ligand",
+  cols = c("#556BA8","#53787B", "#7FB0D8")
+, group.by = "orig.id") +
+  ggtitle("Siglec7-ligand") + # Set title
+  theme_minimal() + # Minimal theme for cleaner look
+  theme(
+    text = element_text(family = "Arial"), # Set font to Arial
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold", family = "Arial"), # Title adjustments
+    axis.title = element_text(size = 0, family = "Arial"), # Axis label size and font
+    axis.text = element_text(size = 10, family = "Arial"), # Axis text size and font
+    panel.grid.major.x = element_blank(), # Remove major vertical grid lines
+    panel.grid.minor.x = element_blank(), # Remove minor vertical grid lines
+    panel.grid.major.y = element_line(color = "grey80"), # Optionally, keep only horizontal grid lines for clarity
+    axis.ticks = element_line(color = "black")
+  )+xlim(-2,4)
+```
+
+
+
+
+```{r}
+#Fig 1F
+cDNA_seurat<-readRDS("pdac_cellmix.rds")
+Idents(cDNA_seurat)<-cDNA_seurat$orig.id
+cDNA_seurat<-subset(cDNA_seurat, idents=c("H6C7","ASPC1"))
+# Generate the ridge plot
+ridge_plot <- RidgePlot(
+  cDNA_seurat, 
+  features = "DCSIGN-ligand",
+  cols = c("#556BA8","#53787B", "#7FB0D8")
+, group.by = "orig.id") +
+  ggtitle("DCSIGN-ligand") + # Set title
+  theme_minimal() + # Minimal theme for cleaner look
+  theme(
+    text = element_text(family = "Arial"), # Set font to Arial
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold", family = "Arial"), # Title adjustments
+    axis.title = element_text(size = 0, family = "Arial"), # Axis label size and font
+    axis.text = element_text(size = 10, family = "Arial"), # Axis text size and font
+    panel.grid.major.x = element_blank(), # Remove major vertical grid lines
+    panel.grid.minor.x = element_blank(), # Remove minor vertical grid lines
+    panel.grid.major.y = element_line(color = "grey80"), # Optionally, keep only horizontal grid lines for clarity
+    axis.ticks = element_line(color = "black")
+  )+xlim(-2,4)
+```
+
+```{r}
+#Fig S1I
+
+#make the UMAP plot
+dim_plot <- DimPlot(
+  cDNA_seurat, 
+  group.by = "celltype", 
+  cols = c("#7FB0D8","#53787B", "#7EC08E")
+) +
+  ggtitle("UMAP representation of cell lines") + # Set title
+  theme_minimal() + # Minimal theme for a cleaner look
+  theme(
+    text = element_text(family = "Arial"), # Set font to Arial
+    plot.title = element_text(hjust = 0.5, size = 12, face = "bold", family = "Arial"), # Title adjustments
+    axis.title = element_text(size = 9, family = "Arial"), # Axis label size and font
+    axis.text = element_text(size = 9, family = "Arial") # Axis text size and font
+  )
+
+# Display the plot
+print(dim_plot)
+```
+
+
+
+
+```{R}
+#Fig S1J
+#install pdac_cells.rds as pdac_cells 
+library(Seurat)
+pdac_cells<-readRDS("~/Trial18_cellmix_sialidase/pdac_cells.rds")
+#library(SeuratDisk)
+Idents(pdac_cells)<-pdac_cells@meta.data$orig.id
+pdac_cells<- subset(pdac_cells, idents = c("ASPC1"))
+
+panc<-pdac_cells
+
+panc<-AddMetaData(panc, metadata = ".", col.name = "celltype")
+
+cluster1_barcodes <- WhichCells(object = panc, ident = "ASPC1")
+matched_indices <- which(rownames(panc@meta.data) %in% cluster1_barcodes)
+panc@meta.data$celltype[matched_indices] <- "ASPC1_reference"
+
+#cluster2_barcodes <- WhichCells(object = panc, ident = "PANC1")
+#matched_indices <- which(rownames(panc@meta.data) %in% cluster2_barcodes)
+#panc@meta.data$celltype[matched_indices] <- "PANC1_reference"
+
+Idents(panc) <- panc@meta.data$celltype
+Idents(cDNA_seurat)<-cDNA_seurat@meta.data$orig.id
+
+panc@meta.data$Baseline<- panc@active.ident
+cDNA_seurat@meta.data$Baseline<-cDNA_seurat@active.ident
+library(ggplot2)
+library(patchwork)
+DimPlot(object = panc, reduction = "umap", label = TRUE) + NoLegend()
+#cDNA_seurat<-pdac_cells
+anchors <- FindTransferAnchors(
+  reference = panc,
+  query = cDNA_seurat,
+  reference.reduction = "pca", 
+  dims = 1:10
+)
+
+obj_list <- list(Object_name1 = panc, 
+                 Object_name2 = cDNA_seurat)
+pancreas.anchors <- FindIntegrationAnchors(object.list = obj_list, dims = 1:30)
+pancreas.integrated <- IntegrateData(anchorset = pancreas.anchors, dims = 1:30)
+library(ggplot2)
+library(cowplot)
+library(patchwork)
+DefaultAssay(pancreas.integrated) <- "integrated"
+pancreas.integrated <- ScaleData(pancreas.integrated, verbose = FALSE)
+pancreas.integrated <- RunPCA(pancreas.integrated, npcs = 30, verbose = FALSE)
+pancreas.integrated <- RunUMAP(pancreas.integrated, reduction = "pca", dims = 1:30, verbose = FALSE)
+p1 <- DimPlot(pancreas.integrated, reduction = "umap", group.by = "Baseline", label= TRUE)
+
+p1
+
+
+#Gene-gene correlation plot
+
+Idents(cDNA_seurat)<-"orig.id"
+Idents(panc)<-"celltype"
+cDNA_seurat<-subset(cDNA_seurat, idents = "ASPC1")
+pdac_cells<-subset(panc, idents = "ASPC1_reference")
+
+
+pdac_expr <- GetAssayData(pdac_cells, assay = "RNA", slot = "data")
+cDNA_expr <- GetAssayData(cDNA_seurat, assay = "RNA", slot = "data")
+
+# Find common genes
+common_genes <- intersect(rownames(pdac_expr), rownames(cDNA_expr))
+
+# Subset to common genes
+pdac_expr <- pdac_expr[common_genes, ]
+cDNA_expr <- cDNA_expr[common_genes, ]
+
+# Compute mean expression per gene
+pdac_mean <- rowMeans(pdac_expr)
+cDNA_mean <- rowMeans(cDNA_expr)
+
+
+library(ggplot2)
+
+# Create a data frame for plotting
+plot_data <- data.frame(pdac = pdac_mean, cDNA = cDNA_mean)
+
+# Calculate correlation (Pearson)
+cor_test <- cor.test(plot_data$pdac, plot_data$cDNA, method = "pearson")
+r_stat <- round(cor_test$estimate, 2)
+p_value <- signif(cor_test$p.value, 2)
+
+ggplot(plot_data, aes(x = pdac, y = cDNA)) +
+  geom_point(alpha = 0.5, size = 1.5) +
+  geom_smooth(method = "lm", color = "blue", se = FALSE) +
+  theme_minimal(base_size = 14) +
+  theme(
+    panel.grid = element_blank(),
+    panel.background = element_rect(fill = "white", color = NA),
+    axis.text = element_text(color = "black", size = 12),
+    axis.title = element_text(color = "black", size = 14),
+    axis.line = element_line(color = "black"),
+    axis.ticks = element_line(color = "black"),          # Black ticks
+    axis.ticks.length = unit(0.2, "cm"),                # Tick length
+    panel.border = element_blank()
+  ) +
+  ggtitle("Gene Expression Correlation") +
+  xlab("pdac_cells Gene Expression") +
+  ylab("cDNA_seurat Gene Expression") +
+  annotate(
+    "text", x = max(plot_data$pdac) * 0.7, y = max(plot_data$cDNA) * 0.9,
+    label = paste("R =", r_stat, "\nP =", p_value), size = 5, hjust = 0
+  )
+```
+
+
+
+
+
+```{R}
+#Fig S1K
+cDNA_seurat<-readRDS("pdac_cellmix.rds")
+Idents(cDNA_seurat)<-cDNA_seurat$orig.id
+cDNA_seurat<-subset(cDNA_seurat, idents=c("H6C7","ASPC1"))
+# Generate the ridge plot
+ridge_plot <- RidgePlot(
+  cDNA_seurat, 
+  features = "Siglec9-ligand",
+  cols = c("#556BA8","#53787B", "#7FB0D8")
+, group.by = "orig.id") +
+  ggtitle("Siglec9-ligand") + # Set title
+  theme_minimal() + # Minimal theme for cleaner look
+  theme(
+    text = element_text(family = "Arial"), # Set font to Arial
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold", family = "Arial"), # Title adjustments
+    axis.title = element_text(size = 0, family = "Arial"), # Axis label size and font
+    axis.text = element_text(size = 10, family = "Arial"), # Axis text size and font
+    panel.grid.major.x = element_blank(), # Remove major vertical grid lines
+    panel.grid.minor.x = element_blank(), # Remove minor vertical grid lines
+    panel.grid.major.y = element_line(color = "grey80"), # Optionally, keep only horizontal grid lines for clarity
+    axis.ticks = element_line(color = "black")
+  )+xlim(-2,4)
+
+
+
+# Generate the ridge plot
+ridge_plot <- RidgePlot(
+  cDNA_seurat, 
+  features = "Siglec15-ligand",
+  cols = c("#556BA8","#53787B", "#7FB0D8")
+, group.by = "orig.id") +
+  ggtitle("Siglec15-ligand") + # Set title
+  theme_minimal() + # Minimal theme for cleaner look
+  theme(
+    text = element_text(family = "Arial"), # Set font to Arial
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold", family = "Arial"), # Title adjustments
+    axis.title = element_text(size = 0, family = "Arial"), # Axis label size and font
+    axis.text = element_text(size = 10, family = "Arial"), # Axis text size and font
+    panel.grid.major.x = element_blank(), # Remove major vertical grid lines
+    panel.grid.minor.x = element_blank(), # Remove minor vertical grid lines
+    panel.grid.major.y = element_line(color = "grey80"), # Optionally, keep only horizontal grid lines for clarity
+    axis.ticks = element_line(color = "black")
+  )+xlim(-2,4)
+
+```
+
+
+
+
+
+```{r}
+#Fig S1L
+cDNA_seurat <- readRDS("~/Trial34/pdac_sialidase_object.rds")
+cDNA_seurat<-subset(cDNA_seurat, subset = celltype %in% c("ASPC1_Sia_2","ASPC1_WT2","H6C7_Sia_2","H6C7_WT2"))
+# Generate the ridge plot
+violin_plot <- VlnPlot(
+    cDNA_seurat, 
+    features = "Siglec7-ligand"
+    , pt.size=0, group.by = "orig.id") +
+    ggtitle("Siglec7-ligand")  + # Minimal theme for cleaner look
+    theme(
+        text = element_text(family = "Arial"), # Set font to Arial
+    )+ylim(-2,7)+geom_boxplot()+geom_signif(
+        comparisons = list(c("ASPC1", "ASPC1+Sialidase"),c("PANC1", "PANC1+Sialidase"),c("H6C7", "H6C7+Sialidase")),
+        map_signif_level = TRUE
+    )
+
+# Generate the ridge plot
+violin_plot <- VlnPlot(
+    cDNA_seurat, 
+    features = "Siglec9-ligand"
+    , pt.size=0, group.by = "orig.id") +
+    ggtitle("Siglec9-ligand")  + # Minimal theme for cleaner look
+    theme(
+        text = element_text(family = "Arial"), # Set font to Arial
+    )+ylim(-2,10)+geom_boxplot()+geom_signif(
+        comparisons = list(c("ASPC1", "ASPC1+Sialidase"),c("PANC1", "PANC1+Sialidase"),c("H6C7", "H6C7+Sialidase")),
+        map_signif_level = TRUE
+    )
+# Generate the ridge plot
+violin_plot <- VlnPlot(
+    cDNA_seurat, 
+    features = "Siglec15-ligand"
+    , pt.size=0, group.by = "orig.id") +
+    ggtitle("Siglec15-ligand")  + # Minimal theme for cleaner look
+    theme(
+        text = element_text(family = "Arial"), # Set font to Arial
+    )+ylim(-2,7)+geom_boxplot()+geom_signif(
+        comparisons = list(c("ASPC1", "ASPC1+Sialidase"),c("PANC1", "PANC1+Sialidase"),c("H6C7", "H6C7+Sialidase")),
+        map_signif_level = TRUE
+    )
+```
+
+
+
+```{r}
+#Fig 1H
+calc_clr<-function(data){
+  return(log(data))
+}
+
+cDNA_seurat@assays$Hash@data<-calc_clr(cDNA_seurat@assays$Hash@counts)%>%as.matrix()
+min.val<-min(cDNA_seurat@assays$Hash@data[is.finite(cDNA_seurat@assays$Hash@data)])
+cDNA_seurat@assays$Hash@data[is.infinite(cDNA_seurat@assays$Hash@data)]<-1.05*min.val
+
+library(Seurat)
+library(ggplot2)
+library(ggridges)
+library(dplyr)
+library(rstatix)
+library(ggsignif)
+
+# --- 1. Get data for plotting ---
+df <- FetchData(
+    cDNA_seurat,
+    vars = c("Siglec7-ligand", "Condition1"),
+    layer = "data",
+    assay = "Hash"
+)
+
+colnames(df) <- c("expr", "Condition1")
+
+# Ensure Condition1 is a factor in the displayed order
+df$Condition1 <- factor(df$Condition1, levels = unique(df$Condition1))
+
+# --- pairwise Wilcoxon, BH-adjusted ---
+stat.test <- df %>%
+    wilcox_test(expr ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(rank = row_number())
+
+xmax   <- max(df$expr, na.rm = TRUE)
+xrange <- diff(range(df$expr, na.rm = TRUE))
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+comparisons <- unname(Map(c, stat.test$group1, stat.test$group2))
+
+table(df$Condition1)                                  # exact n (cells) per condition
+stat.test[, c("group1", "group2", "p", "p.adj")]      # exact P values
+
+# --- 2. Combined RidgePlot + Boxplot ---
+p <- ggplot(df, aes(x = expr, y = Condition1, fill = Condition1)) +
+    geom_density_ridges(alpha = 0.45, color = "black", scale = 1.2) +
+    geom_boxplot(
+        aes(x = expr, y = Condition1),
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.6,
+        color = "black",
+        fill = "white"
+    ) +
+    geom_signif(
+        data = df,
+        aes(x = expr, y = Condition1),
+        inherit.aes = FALSE,
+        orientation = "y",
+        comparisons = comparisons,
+        annotations = stat.test$p.adj.signif,
+        y_position = stat.test$x_bracket,
+        tip_length = 0.01,
+        textsize = 4
+    ) +
+    coord_cartesian(clip = "off") +
+    scale_fill_brewer(palette = "Set2") +
+    theme_classic(base_size = 14) +
+    theme(
+        legend.position = "none",
+        axis.title.y = element_blank(),
+        axis.title.x = element_text(size = 14),
+        axis.text = element_text(size = 12),
+        strip.text = element_text(size = 14, face = "bold"),
+        plot.title = element_text(hjust = 0.5, size = 16, face = "bold")
+    ) +
+    ggtitle("Siglec7-ligand (Hash assay)") +
+    xlab("CLR-normalized abundance")
+
+p
+```
+
+
+```{r}
+#Fig 1I
+DefaultAssay(cDNA_seurat)
+Idents(cDNA_seurat)<-"Condition1"
+gne_markers<-FindMarkers(cDNA_seurat, ident.1 = "GNE KO", ident.2 = "CTRL")
+library(EnhancedVolcano)
+EnhancedVolcano(gne_markers,
+                lab = rownames(gne_markers),
+                x = 'avg_log2FC',
+                y = 'p_val_adj',
+                title = 'GNE KO vs CTRL',
+                pCutoff = 0.05,
+                FCcutoff = 0.5,
+                pointSize = 3.0,
+                labSize = 4.0,
+                col=c('lightgrey', 'lightgrey', 'lightgrey', 'red3'),
+                colAlpha = 1,legendLabSize = 12,
+                legendIconSize = 4.0,
+                drawConnectors = TRUE,
+                widthConnectors = 0.15, max.overlaps = 50)
+
+
+
+# Rank genes by avg_log2FC for GSEA
+ranked_genes <- gne_markers %>%
+  arrange(desc(avg_log2FC)) %>%
+  select(avg_log2FC)
+
+# Convert to a named vector for GSEA (names = genes, values = log2FC)
+ranked_gene_list <- ranked_genes$avg_log2FC
+names(ranked_gene_list) <- rownames(ranked_genes)
+
+library(fgsea)
+library(Seurat)
+library(dplyr)
+library(tidyr)
+library(fgsea)
+library(pheatmap)
+library(msigdbr)
+
+m_df1 <- msigdbr(species = "Homo sapiens", category = "H")
+m_df2 <- msigdbr(species = "Homo sapiens", category = "C5", subcategory = "BP")
+m_df3 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:REACTOME")
+m_df4 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:KEGG_MEDICUS")
+m_df5 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:BIOCARTA")
+#here I am concatenating a bunch of lists of interest
+m_df <- rbind(m_df1, m_df3,m_df4,m_df5)
+fgsea_sets <- m_df %>%
+  split(x = .$gene_symbol, f = .$gs_name)
+reactome_list<-fgsea_sets
+#reactome_gsets <- msigdbr(species = "Homo sapiens", category = "H")
+
+# Convert gene sets to a list for fgsea
+#reactome_list <- split(reactome_gsets$gene_symbol, reactome_gsets$gs_name)
+
+#names(reactome_list) <- gsub("HALLMARK_", "", names(reactome_list))
+
+# Check results
+head(names(reactome_list))
+
+# Run GSEA
+gsea_results <- fgsea(
+  pathways = reactome_list,
+  stats = ranked_gene_list,
+  minSize = 20,
+  maxSize = 500,
+  nperm = 10000  # Number of permutations
+)
+
+# View results
+head(gsea_results)
+
+gsea_results <- gsea_results %>%
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+# 2. Plot only significant pathways with an RdBu color scale
+ggplot(gsea_results, aes(x = NES, y = pathway)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +
+  geom_point(aes(size = -log10(padj), color = NES),
+             alpha = 0.8) +
+  scale_size_continuous(name = "-log10(padj)", range = c(3, 12)) +
+  scale_color_distiller(palette = "RdBu", direction = 1, name = "NES") +
+  labs(
+    title = "Significant GSEA Pathways (FDR < 0.05)",
+    x = "Normalized Enrichment Score (NES)",
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+    axis.text.y = element_text(size = 11),
+    axis.text.x = element_text(size = 11)
+  )
+
+library(dplyr)
+library(ggplot2)
+library(viridis)
+
+library(dplyr)
+library(ggplot2)
+library(RColorBrewer)  # for the RdBu palette
+
+# 1. Filter for padj < 0.05, order by NES, and lock in factor levels
+sig_results <- gsea_results %>%
+  filter(padj < 0.05) %>%
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+# 2. Plot only significant pathways with an RdBu color scale
+ggplot(sig_results, aes(x = NES, y = pathway)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +
+  geom_point(aes(size = -log10(padj), color = NES),
+             alpha = 0.8) +
+  scale_size_continuous(name = "-log10(padj)", range = c(3, 12)) +
+  scale_color_distiller(palette = "RdBu", direction = 1, name = "NES") +
+  labs(
+    title = "Significant GSEA Pathways (FDR < 0.05)",
+    x = "Normalized Enrichment Score (NES)",
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+    axis.text.y = element_text(size = 11),
+    axis.text.x = element_text(size = 11)
+  )
+
+#plot top 10 
+# 2. grab top 10 up and top 10 down
+top_up <- sig_results %>%
+  arrange(desc(NES)) %>%
+  slice_head(n = 10)
+
+top_down <- sig_results %>%
+  arrange(NES) %>%
+  slice_head(n = 10)
+
+# 3. combine, drop duplicates, order by NES, and lock factor levels
+plot_data <- bind_rows(top_down, top_up) %>%
+  distinct(pathway, .keep_all = TRUE) %>%   # ← drop duplicates, keep first occurrence
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+
+# 4. same plot as before, but using plot_data
+ggplot(plot_data, aes(x = NES, y = pathway)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +
+  geom_point(aes(size = -log10(padj), color = NES), alpha = 0.8) +
+  scale_size_continuous(name = "-log10(padj)", range = c(3, 12)) +
+  scale_color_distiller(palette = "RdBu", direction = 1, name = "NES") +
+  labs(
+    title = "",
+    x = "Normalized Enrichment Score (NES)",
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+    axis.text.y = element_text(size = 11),
+    axis.text.x = element_text(size = 11)
+  )
+```
+
+Add a new chunk by clicking the *Insert Chunk* button on the toolbar or by pressing *Ctrl+Alt+I*.
+
+When you save the notebook, an HTML file containing the code and output will be saved alongside it (click the *Preview* button or press *Ctrl+Shift+K* to preview the HTML file).
+
+The preview shows you a rendered HTML copy of the contents of the editor. Consequently, unlike *Knit*, *Preview* does not run any R code chunks. Instead, the output of the chunk when it was last run in the editor is displayed.
