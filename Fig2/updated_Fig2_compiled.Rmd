@@ -1,0 +1,1508 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you execute code within the notebook, the results appear beneath the code. 
+
+Try executing this chunk by clicking the *Run* button within the chunk or by placing your cursor inside it and pressing *Ctrl+Shift+Enter*. 
+
+```{r}
+#Fig 2B-2C
+pbmc<-pbmcx
+pbmc<- subset(pbmc, subset=Condition1 %in% c("LPS(4hr)","WT","LPS(4hr)","TCR(24hr)"))
+
+DimPlot(pbmc, group.by = "Condition1")
+DimPlot(pbmc, group.by = "predicted.celltype.l1")
+
+```
+
+
+
+```{R}
+#Fig 2D
+
+CD4T<- subset(pbmc, subset=predicted.celltype.l1 %in% c("CD4 T"))
+#Loading libraries
+library(Seurat)
+library(ggplot2)
+library(ggridges)
+library(rstatix)
+library(dplyr)
+library(ggsignif)
+
+lvls    <- c("WT","LPS(4hr)","TCR(24hr)")
+feature <- "Siglec9-ligand" #change for other lectins
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+
+# --- bracket positions along the expression axis ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+
+comparisons <- unname(Map(c, stat.test$group1, stat.test$group2))
+
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots + significance brackets
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    ) +
+    geom_signif(
+        data = df,
+        aes(x = Expression, y = Condition1),
+        inherit.aes = FALSE,
+        orientation = "y",
+        comparisons = comparisons,
+        annotations = stat.test$p.adj.signif,
+        y_position = stat.test$x_bracket,
+        tip_length = 0.01,
+        textsize = 4
+    )
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+
+```
+
+
+
+
+
+```{r}
+#Fig 2F
+# =====================================================
+# 0. Load packages
+# =====================================================
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+library(fgsea)
+library(msigdbr)
+library(tibble)
+library(RColorBrewer)
+
+# =====================================================
+# 1. Subset CD4 T cells under TCR (24 hr)
+# =====================================================
+DefaultAssay(pbmc) <- "ADT"
+cd4_tcr <- subset(pbmc, subset = predicted.celltype.l1 == "CD4 T" & Condition1 == "TCR(24hr)")
+
+# =====================================================
+# 2. Compute geometric mean of Siglec9-ligand
+# =====================================================
+siglec_vals <- FetchData(cd4_tcr, vars = "Siglec9-ligand")[, 1]
+siglec_vals[siglec_vals <= 0] <- 1e-6
+geo_mean <- exp(mean(log(siglec_vals), na.rm = TRUE))
+
+# Assign high/low groups
+cd4_tcr$Siglec9_group <- ifelse(siglec_vals > geo_mean, "High", "Low")
+table(cd4_tcr$Siglec9_group)
+
+# =====================================================
+# 3. Violin plot (ADT expression)
+# =====================================================
+DefaultAssay(cd4_tcr) <- "ADT"
+VlnPlot(cd4_tcr, features = "Siglec9-ligand",
+        group.by = "Siglec9_group", pt.size = 0.3) +
+  theme_classic(base_size = 14) +
+  labs(title = "Siglec9-ligand expression (CD4 T, TCR 24 hr)",
+       x = "", y = "ADT expression")
+
+# =====================================================
+# 4. Differential expression (RNA)
+# =====================================================
+DefaultAssay(cd4_tcr) <- "RNA"
+cd4_tcr <- NormalizeData(cd4_tcr)
+
+Idents(cd4_tcr) <- cd4_tcr$Siglec9_group
+
+de_results <- FindMarkers(cd4_tcr,
+                          ident.1 = "High",
+                          ident.2 = "Low",
+                          logfc.threshold = 0,
+                          min.pct = 0.1,
+                          test.use = "wilcox")
+
+de_results <- de_results %>% arrange(desc(avg_log2FC))
+head(de_results, 20)
+
+# =====================================================
+# 5. GSEA (MSigDB Hallmark + Reactome + KEGG + BioCarta)
+# =====================================================
+
+# --- Prepare ranked gene list ---
+ranked_genes <- de_results %>%
+  arrange(desc(avg_log2FC)) %>%
+  select(avg_log2FC)
+
+ranked_gene_list <- ranked_genes$avg_log2FC
+names(ranked_gene_list) <- rownames(ranked_genes)
+
+# --- Collect pathways ---
+m_df1 <- msigdbr(species = "Homo sapiens", category = "H")                      # Hallmark
+m_df3 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:REACTOME")
+m_df4 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:KEGG_MEDICUS")
+m_df5 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:BIOCARTA")
+
+m_df <- rbind(m_df1, m_df3, m_df4, m_df5)
+fgsea_sets <- m_df %>% split(x = .$gene_symbol, f = .$gs_name)
+
+# --- Run GSEA ---
+gsea_results <- fgsea(
+  pathways = fgsea_sets,
+  stats    = ranked_gene_list,
+  minSize  = 20,
+  maxSize  = 500,
+  nperm    = 10000
+)
+
+# --- Summarize & plot top pathways ---
+gsea_results <- gsea_results %>%
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+top_up <- gsea_results %>% arrange(desc(NES)) %>% slice_head(n = 10)
+top_down <- gsea_results %>% arrange(NES) %>% slice_head(n = 10)
+
+plot_data <- bind_rows(top_down, top_up) %>%
+  distinct(pathway, .keep_all = TRUE) %>%
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+ggplot(plot_data, aes(x = NES, y = pathway)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +
+  geom_point(aes(size = -log10(padj), fill = NES),
+             shape = 21, color = "black", stroke = 0.3) +
+  scale_size_continuous(name = "-log10(FDR)", range = c(3, 10)) +
+  scale_fill_distiller(palette = "RdBu", direction = 1, name = "NES") +
+  labs(title = "Top 10 Up- and Down-regulated Pathways (FDR < 0.05)",
+       x = "Normalized Enrichment Score (NES)",
+       y = NULL) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+        axis.text.y = element_text(size = 11),
+        axis.text.x = element_text(size = 11))
+
+```
+
+
+
+
+
+```{R}
+#Fig 2G
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+library(fgsea)
+library(msigdbr)
+library(tibble)
+library(RColorBrewer)
+
+# =====================================================
+# 1. Subset CD4 T cells under TCR (24 hr)
+# =====================================================
+DefaultAssay(pbmc) <- "ADT"
+cd4_tcr <- subset(pbmc, subset = predicted.celltype.l1 == "CD4 T" & Condition1 == "TCR(24hr)")
+
+# =====================================================
+# 2. Compute geometric mean of Siglec9-ligand
+# =====================================================
+siglec_vals <- FetchData(cd4_tcr, vars = "Siglec15-ligand")[, 1]
+siglec_vals[siglec_vals <= 0] <- 1e-6
+geo_mean <- exp(mean(log(siglec_vals), na.rm = TRUE))
+
+# Assign high/low groups
+cd4_tcr$Siglec15_group <- ifelse(siglec_vals > geo_mean, "High", "Low")
+table(cd4_tcr$Siglec15_group)
+
+# =====================================================
+# 3. Violin plot (ADT expression)
+# =====================================================
+DefaultAssay(cd4_tcr) <- "ADT"
+VlnPlot(cd4_tcr, features = "Siglec15-ligand",
+        group.by = "Siglec15_group", pt.size = 0.3) +
+  theme_classic(base_size = 14) +
+  labs(title = "Siglec15-ligand expression (CD4 T, TCR 24 hr)",
+       x = "", y = "ADT expression")
+
+# =====================================================
+# 4. Differential expression (RNA)
+# =====================================================
+DefaultAssay(cd4_tcr) <- "RNA"
+cd4_tcr <- NormalizeData(cd4_tcr)
+
+Idents(cd4_tcr) <- cd4_tcr$Siglec15_group
+
+de_results <- FindMarkers(cd4_tcr,
+                          ident.1 = "High",
+                          ident.2 = "Low",
+                          logfc.threshold = 0,
+                          min.pct = 0.1,
+                          test.use = "wilcox")
+
+de_results <- de_results %>% arrange(desc(avg_log2FC))
+head(de_results, 20)
+
+# =====================================================
+# 5. GSEA (MSigDB Hallmark + Reactome + KEGG + BioCarta)
+# =====================================================
+
+# --- Prepare ranked gene list ---
+ranked_genes <- de_results %>%
+  arrange(desc(avg_log2FC)) %>%
+  select(avg_log2FC)
+
+ranked_gene_list <- ranked_genes$avg_log2FC
+names(ranked_gene_list) <- rownames(ranked_genes)
+
+# --- Collect pathways ---
+m_df1 <- msigdbr(species = "Homo sapiens", category = "H")                      # Hallmark
+m_df3 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:REACTOME")
+m_df4 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:KEGG_MEDICUS")
+m_df5 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:BIOCARTA")
+
+m_df <- rbind(m_df1, m_df4, m_df5)
+fgsea_sets <- m_df %>% split(x = .$gene_symbol, f = .$gs_name)
+
+# --- Run GSEA ---
+gsea_results <- fgsea(
+  pathways = fgsea_sets,
+  stats    = ranked_gene_list,
+  minSize  = 20,
+  maxSize  = 500,
+  nperm    = 10000
+)
+
+# --- Summarize & plot top pathways ---
+gsea_results <- gsea_results %>%
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+top_up <- gsea_results %>% arrange(desc(NES)) %>% slice_head(n = 10)
+top_down <- gsea_results %>% arrange(NES) %>% slice_head(n = 10)
+
+plot_data <- bind_rows(top_down, top_up) %>%
+  distinct(pathway, .keep_all = TRUE) %>%
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+ggplot(plot_data, aes(x = NES, y = pathway)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +
+  geom_point(aes(size = -log10(padj), fill = NES),
+             shape = 21, color = "black", stroke = 0.3) +
+  scale_size_continuous(name = "-log10(FDR)", range = c(3, 10)) +
+  scale_fill_distiller(palette = "RdBu", direction = 1, name = "NES") +
+  labs(title = "Top 10 Up- and Down-regulated Pathways (FDR < 0.05)",
+       x = "Normalized Enrichment Score (NES)",
+       y = NULL) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+        axis.text.y = element_text(size = 11),
+        axis.text.x = element_text(size = 11))
+
+```
+
+
+
+```{r}
+#Fig 2H
+#Heatmap for T cell states
+# =====================================================
+# CD4 T cells (TCR 24 hr)
+# Combined CD4 state + reference gene heatmap (NO annotations)
+# =====================================================
+
+library(Seurat)
+library(dplyr)
+library(pheatmap)
+library(RColorBrewer)
+
+# ----------------------------
+# 1. Subset CD4 T cells under TCR (24 hr)
+# ----------------------------
+DefaultAssay(pbmc) <- "ADT"
+cd4_tcr <- subset(pbmc, subset = predicted.celltype.l1 == "CD4 T" & Condition1 == "TCR(24hr)")
+
+# ----------------------------
+# 2. Compute Siglec15 × Siglec9 combined groups
+# ----------------------------
+vals15 <- FetchData(cd4_tcr, vars = "Siglec15-ligand")[,1]
+vals15[vals15 <= 0] <- 1e-6
+geo15 <- exp(mean(log(vals15), na.rm = TRUE))
+cd4_tcr$Siglec15_group <- ifelse(vals15 > geo15, "High", "Low")
+
+vals9 <- FetchData(cd4_tcr, vars = "Siglec9-ligand")[,1]
+vals9[vals9 <= 0] <- 1e-6
+geo9 <- exp(mean(log(vals9), na.rm = TRUE))
+cd4_tcr$Siglec9_group <- ifelse(vals9 > geo9, "High", "Low")
+
+cd4_tcr$combined_status <- paste0("S15_", cd4_tcr$Siglec15_group, "_S9_", cd4_tcr$Siglec9_group)
+cd4_tcr$combined_status <- factor(cd4_tcr$combined_status,
+                                  levels = c("S15_High_S9_High","S15_High_S9_Low","S15_Low_S9_High","S15_Low_S9_Low"))
+
+# ----------------------------
+# 3. Define genes: all CD4 T states + reference panel
+# ----------------------------
+state_genes <- c(
+    "IL7R","CCR7","SELL","TCF7","LEF1",                 # Naive/Tcm
+    "GZMB","PRF1","CX3CR1","TBX21","IFNG","GNLY",      # Effector
+    "TBX21","STAT4","IRF1","IFNG","CXCR3","IL12RB2",    # Th1
+    "GATA3","STAT6","MAF","IL4","IL5","IL13","CCR4","CCR8", # Th2
+    "RORC","IL17F","IL21","CCR6",        # Th17
+    "BCL6","CXCR5","PDCD1","ICOS","IL21","SH2D1A",      # Tfh
+    "FOXP3","IL2RA","CTLA4","IKZF2","TIGIT",            # Treg
+    "TOX","PDCD1","LAG3","HAVCR2","BATF","EOMES",       # Tpex/Exhausted
+    "CD69","CD40LG","JUN","FOS","NFKB1","RELA",         # Activation
+    "HIF1A","MYC","BCL2A1","MCL1","S1PR1",              # Metabolic
+    "IRF4","SPI1","IL9","IL10"                          # Th9/Tr1
+)
+
+panel_genes <- c(
+    "CD4","GZMK","GPR183","CXCR4","CCL5","TOX","EOMES","IL10",
+    "IL10RA","IL10RB","GZMA","GZMB","PRF1","ITM2C","CTLA4","LAG3","TOX","HAVCR2",
+    "CD38","ENTPD1","NFKBIA","TNF","IFNG","IL17F","IL23R","IL2RA",
+    "BHLHE40","HIF1A","ITGA1","ITGA6","ITGAE","PRDM1","CXCR3","CXCR6",
+    "RORA","RORC","ZBTB16","CCR6","KLRG1","CX3CR1","TBX21","KLF3","GZMH","AHNAK",
+    "S1PR5","GNLY","TYROBP","KLRD1","NRA41","EGR1","CD69","TIGIT","BATF","FOXP3",
+    "DUSP4","FURIN","SPOCK2","RBPJ","IL7R","CAPG","SAMSN1","TCF7","PECAM1","SELL",
+    "LEF1","S1PR1"
+)
+
+all_genes <- unique(c(state_genes, panel_genes))
+
+DefaultAssay(cd4_tcr) <- "RNA"
+all_genes <- all_genes[all_genes %in% rownames(cd4_tcr[["RNA"]])]
+message(length(all_genes), " genes retained in RNA assay")
+
+# ----------------------------
+# 4. Normalize and compute average per combined_status
+# ----------------------------
+cd4_tcr <- NormalizeData(cd4_tcr)
+expr_mat <- GetAssayData(cd4_tcr, slot = "data")[all_genes, ]
+meta <- cd4_tcr@meta.data
+groups <- levels(cd4_tcr$combined_status)
+
+avg_expr <- sapply(groups, function(g)
+    Matrix::rowMeans(expr_mat[, meta$combined_status == g, drop = FALSE])
+)
+
+# ----------------------------
+# 5. Scale (z-score per gene)
+# ----------------------------
+avg_scaled <- t(scale(t(avg_expr)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+# ----------------------------
+# 6. Plot clean heatmap (no annotations, black borders)
+# ----------------------------
+pheatmap(
+    t(avg_scaled),
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    color = colorRampPalette(c("royalblue4", "white", "firebrick3"))(200),
+    main = "CD4 T cells (TCR 24 hr)\nAll T-state & reference genes by Siglec15 × Siglec9 status",
+    fontsize_col = 7,
+    fontsize_row = 9,
+    angle_col = 45,
+    border_color = "black",
+    cellwidth = 9,
+    cellheight = 9,
+    annotation_col = NULL,
+    annotation_row = NULL,
+    annotation_legend = FALSE
+)
+```
+
+
+
+
+
+
+```{R}
+#Fig 2I
+#Correlations with IL2 dependent and independent signaing
+library(Seurat)
+library(dplyr)
+library(pheatmap)
+library(RColorBrewer)
+
+DefaultAssay(pbmc) <- "RNA"
+cd4_all <- subset(pbmc, subset = predicted.celltype.l1 == "CD4 T")
+
+# ----------------------------------------------------
+# 1️⃣ Define IL2-driven and IL2-independent genes
+# ----------------------------------------------------
+il2_driven_genes <- c(
+    "IL2","IL2RA","IL2RB","IL2RG","STAT5A","STAT5B","JAK1","JAK3",
+    "SOCS1","SOCS3","CISH","BATF","IRF4","BCL2","FOXP3","CTLA4",
+    "TIGIT","TNFRSF4","TNFRSF9","TNFRSF18","ICOS","CD40LG","MYC",
+    "HIF1A","GZMB","PRF1","IFNG","CX3CR1","TBX21","EOMES"
+)
+
+il2_independent_genes <- c(
+    "STAT1","STAT2","IRF1","IRF7","IRF9","ISG15","IFIT1","MX1",
+    "OAS1","OAS2","IFI44","IFI6","GBP1","IL7R","CXCR3","CCR7",
+    "TCF7","LEF1","SELL","BACH2","BATF2","SOCS2","TYK2","STAT3",
+    "NFKB1","RELA","PRDM1","BCL6","HIF1A"
+)
+
+# Filter genes present in dataset
+all_genes <- unique(c(il2_driven_genes, il2_independent_genes))
+all_genes <- all_genes[all_genes %in% rownames(cd4_all)]
+
+# Label gene modules
+gene_module <- ifelse(all_genes %in% il2_driven_genes, "IL2-driven", "IL2-independent")
+names(gene_module) <- all_genes
+
+# ----------------------------------------------------
+# 2️⃣ Fetch ADT + RNA data
+# ----------------------------------------------------
+adt_vars <- c("adt_Siglec7-ligand","adt_Siglec9-ligand","adt_Siglec15-ligand")
+data_mat <- FetchData(cd4_all, vars = c(adt_vars, all_genes))
+
+# ----------------------------------------------------
+# 3️⃣ Compute Spearman correlations
+# ----------------------------------------------------
+cors <- sapply(adt_vars, function(siglec)
+    sapply(all_genes, function(g)
+        cor(data_mat[,siglec], data_mat[,g], method = "spearman"))
+)
+
+# rows = Siglecs, cols = genes
+cor_mat <- t(cors)
+cor_mat[!is.finite(cor_mat)] <- 0
+
+# ----------------------------------------------------
+# 4️⃣ Define colors and annotation (TOP bar for genes)
+# ----------------------------------------------------
+lim <- max(abs(cor_mat), na.rm = TRUE); if (lim == 0) lim <- 1
+breaks_seq <- seq(-lim, lim, length.out = 200)
+heat_cols <- colorRampPalette(c("navy","white","firebrick3"))(200)
+
+# Make annotation for top bar (genes)
+annotation_top <- data.frame(Module = gene_module[rownames(cor_mat)])
+rownames(annotation_top) <- rownames(cor_mat)
+ann_colors <- list(Module = c("IL2-driven" = "#e67e22", "IL2-independent" = "#3498db"))
+
+# ----------------------------------------------------
+# 4️⃣ Define colors and annotation (TOP bar for genes)
+# ----------------------------------------------------
+lim <- max(abs(cor_mat), na.rm = TRUE); if (lim == 0) lim <- 1
+breaks_seq <- seq(-lim, lim, length.out = 200)
+heat_cols <- colorRampPalette(c("navy","white","firebrick3"))(200)
+
+# Annotation for top bar — must match columns (genes)
+annotation_top <- data.frame(Module = gene_module[colnames(cor_mat)])
+rownames(annotation_top) <- colnames(cor_mat)
+
+ann_colors <- list(Module = c("IL2-driven" = "#e67e22",
+                              "IL2-independent" = "#3498db"))
+
+# ----------------------------------------------------
+# 5️⃣ Plot
+# ----------------------------------------------------
+pheatmap(
+    cor_mat,
+    color = heat_cols,
+    breaks = breaks_seq,
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    border_color = "black",
+    annotation_col = annotation_top,  # ✅ correctly aligns with columns
+    annotation_colors = ann_colors,
+    main = "Siglec–Gene correlations (CD4 T cells)",
+    fontsize_row = 8,
+    fontsize_col = 9,
+    cellwidth = 10,
+    cellheight = 10
+)
+```
+
+
+
+
+
+
+
+
+
+
+```{R}
+#Fig 2J
+#Heatmap by ADT assay
+library(Seurat)
+library(dplyr)
+library(pheatmap)
+
+# ----------------------------------
+# 1️⃣ Define ADT features of interest
+# ----------------------------------
+adt_features <- c(
+    "Siglec7-ligand",
+    "Siglec9-ligand",
+    "Siglec15-ligand"
+)
+
+# ----------------------------------
+# 2️⃣ Use ADT assay and filter valid features
+# ----------------------------------
+DefaultAssay(pbmc) <- "ADT"
+adt_features <- adt_features[adt_features %in% rownames(pbmc)]
+cat(length(adt_features), "ADT features found in object\n")
+
+# ----------------------------------
+# 3️⃣ Compute average ADT expression per Condition × Celltype
+# ----------------------------------
+pbmc$combo <- paste(pbmc$Condition1, pbmc$predicted.celltype.l1, sep = "_")
+
+avg_expr <- AverageExpression(
+    pbmc,
+    assays = "ADT",
+    features = adt_features,
+    group.by = "combo"
+)
+
+# Extract numeric matrix
+avg_mat <- if (is.list(avg_expr)) avg_expr$ADT else as.data.frame(avg_expr)
+avg_mat <- as.matrix(avg_mat[adt_features, , drop = FALSE])
+
+# ----------------------------------
+# 4️⃣ Rename Gal8/Gal3 to Galectin8/Galectin9 for display
+# ----------------------------------
+rownames(avg_mat) <- gsub("Gal8-ligand", "Galectin8-ligand", rownames(avg_mat))
+rownames(avg_mat) <- gsub("Gal3-ligand", "Galectin9-ligand", rownames(avg_mat))
+
+# ----------------------------------
+# 5️⃣ Z-score scale per feature
+# ----------------------------------
+avg_scaled <- t(scale(t(avg_mat)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+# ----------------------------------
+# 6️⃣ Interchange axes: conditions → x, ligands → y
+# ----------------------------------
+avg_scaled_t <- t(avg_scaled)
+
+# ----------------------------------
+# 7️⃣ Heatmap
+# ----------------------------------
+heat_cols <- colorRampPalette(c("navy", "white", "firebrick3"))(200)
+
+pheatmap(
+    avg_scaled_t,
+    color = heat_cols,
+    cluster_rows = TRUE,     # cluster conditions (x-axis)
+    cluster_cols = TRUE,     # cluster ligands (y-axis)
+    border_color = "black",
+    show_rownames = TRUE,
+    show_colnames = TRUE,
+    fontsize_row = 8,
+    fontsize_col = 7,
+    angle_col = 90,
+    cellwidth = 10,
+    cellheight = 10,
+    main = "PBMC ADT lectin-ligand profiles across Condition × Cell type\n(Conditions on X, Ligands on Y)"
+)
+
+```
+
+
+
+```{R}
+#Fig 2K
+pbmc<- subset(pbmc, subset=Condition1 %in% c("LPS(4hr)","WT","LPS(4hr)","TCR(24hr)"))
+#Sialylation genes by celltype
+library(Seurat)
+library(dplyr)
+library(pheatmap)
+
+# ----------------------------------
+# 1️⃣ Define sialylation gene set
+# ----------------------------------
+sialylation_genes <- c(
+    # Substrate synthesis
+    "CMAS","GNE","NANP","NANS","SLC35A1",
+    # Sialyltransferases
+    "ST3GAL1","ST3GAL2","ST3GAL3","ST3GAL4","ST3GAL5","ST3GAL6",
+    "ST6GAL1","ST6GAL2",
+    "ST6GALNAC1","ST6GALNAC2","ST6GALNAC3","ST6GALNAC4","ST6GALNAC5","ST6GALNAC6",
+    "ST8SIA1","ST8SIA2","ST8SIA3","ST8SIA4","ST8SIA5","ST8SIA6",
+    # Sialidases
+    "NEU1","NEU2","NEU3","NEU4"
+)
+
+# ----------------------------------
+# 2️⃣ Filter for genes present
+# ----------------------------------
+DefaultAssay(pbmc) <- "RNA"
+sialylation_genes <- sialylation_genes[sialylation_genes %in% rownames(pbmc)]
+cat(length(sialylation_genes), "genes found in PBMC object\n")
+
+# ----------------------------------
+# 3️⃣ Compute average expression by Condition × Celltype
+# ----------------------------------
+pbmc$combo <- paste(pbmc$Condition1, pbmc$predicted.celltype.l1, sep = "_")
+
+avg_expr <- AverageExpression(
+    pbmc,
+    assays = "RNA",
+    features = sialylation_genes,
+    group.by = "combo"
+)
+
+# Extract numeric matrix
+avg_mat <- if (is.list(avg_expr)) avg_expr$RNA else as.data.frame(avg_expr)
+avg_mat <- as.matrix(avg_mat[sialylation_genes, , drop = FALSE])
+
+# ----------------------------------
+# 4️⃣ Z-score normalize by gene
+# ----------------------------------
+avg_scaled <- t(scale(t(avg_mat)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+# ----------------------------------
+# 5️⃣ Transpose to flip axes (Conditions on X, Genes on Y)
+# ----------------------------------
+avg_scaled_t <- t(avg_scaled)
+
+# ----------------------------------
+# 6️⃣ Define symmetric color scale (0 = white)
+# ----------------------------------
+lim <- max(abs(avg_scaled_t))
+breaks_seq <- seq(-lim, lim, length.out = 200)
+heat_cols <- colorRampPalette(c("navy", "white", "firebrick3"))(200)
+
+# ----------------------------------
+# 7️⃣ Plot heatmap
+# ----------------------------------
+pheatmap(
+    avg_scaled_t,
+    color = heat_cols,
+    breaks = breaks_seq,        # center at 0 → white
+    cluster_rows = TRUE,        # cluster conditions
+    cluster_cols = TRUE,        # cluster genes
+    border_color = "black",
+    fontsize_row = 8,
+    fontsize_col = 7,
+    angle_col = 90,
+    cellwidth = 10,
+    cellheight = 10,
+    main = "Sialylation gene program across PBMC conditions\n(0 = White, Conditions on X, Genes on Y)"
+)
+```
+
+
+
+
+
+```{r}
+#Fig S2A
+features_pbmc <- c(
+    ## CD4 T
+    "IL7R","LTB","TRAC",
+    
+    ## CD8 T
+    "CD8A","CD8B","CTSW",
+    
+    ## other T  (Azimuth celltype.l1 = "other T")
+    "CD3D","TRDC","TRGC2","GZMK","GZMA","KLRB1","NKG7","CST7","LYAR","KLRG1",
+    
+    ## NK
+    "NKG7","KLRD1","GNLY","PRF1",
+    
+    ## Monocytes
+    "LYZ","S100A9","CTSS","FCN1","AIF1","MNDA",
+    
+    ## DC
+    "CD74","HLA-DPA1","HLA-DPB1","HLA-DQB1",
+    
+    ## B cells
+    "MS4A1","CD79A","CD79B","BANK1",
+    
+    ## 'other' bucket – mostly non-canonical PBMC lineages
+    # (platelets / erythroid / HSPC / ILC from Azimuth l2)
+    "PPBP","PF4",        # Platelet
+    "HBB","HBA1","HBD",  # Erythroid
+    "GATA2","CD34",      # HSPC
+    "KIT"                # ILC-ish / progenitor
+)
+
+features_pbmc <- unique(features_pbmc)
+
+DotPlot(
+    pbmc,
+    features = features_pbmc,
+    cols = "RdBu",
+    group.by = "predicted.celltype.l1"
+) + RotatedAxis()
+```
+
+
+
+
+
+
+```{R}
+#Fig S2B-S2C
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+##First analyses are comparisons of WT with LPS (late activation) and TCR activation
+pbmcx<-pbmc #storing away original object
+pbmc<- subset(pbmc, subset=Condition1%in% c("WT","LPS(4hr)","TCR(24hr)"))
+
+VlnPlot(pbmc, features = "Siglec7-ligand", group.by = "predicted.celltype.l1",split.by = "Condition1", pt.size = 0) +
+  geom_boxplot(width = 0.85, outlier.shape = NA, alpha = 0.3)  +
+  ylim(0, 3.5) +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  ) +
+  labs(
+    title = "Siglec7-ligand Expression Across LPS Conditions",
+    x = NULL,
+    y = "Normalized Expression"
+  )
+
+
+VlnPlot(pbmc, features = "Siglec9-ligand", group.by = "predicted.celltype.l1",split.by = "Condition1", pt.size = 0) +
+  geom_boxplot(width = 0.85, outlier.shape = NA, alpha = 0.3)  +
+  ylim(0, 4) +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  ) +
+  labs(
+    title = "Siglec9-ligand Expression Across LPS Conditions",
+    x = NULL,
+    y = "Normalized Expression"
+  )
+
+VlnPlot(pbmc, features = "Siglec15-ligand", group.by = "predicted.celltype.l1",split.by = "Condition1", pt.size = 0) +
+  geom_boxplot(width = 0.85, outlier.shape = NA, alpha = 0.3)  +
+  ylim(0, 4) +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  ) +
+  labs(
+    title = "Siglec15-ligand Expression Across LPS Conditions",
+    x = NULL,
+    y = "Normalized Expression"
+  )
+
+
+
+VlnPlot(pbmc, features = "DCSIGN-ligand", group.by = "predicted.celltype.l1",split.by = "Condition1", pt.size = 0) +
+  geom_boxplot(width = 0.85, outlier.shape = NA, alpha = 0.3)  +
+  ylim(0, 2) +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  ) +
+  labs(
+    title = "DCSIGN-ligand Expression Across LPS Conditions",
+    x = NULL,
+    y = "Normalized Expression"
+  )
+
+VlnPlot(pbmc, features = "MBL-ligand", group.by = "predicted.celltype.l1",split.by = "Condition1", pt.size = 0) +
+  geom_boxplot(width = 0.85, outlier.shape = NA, alpha = 0.3)  +
+  ylim(0, 1) +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  ) +
+  labs(
+    title = "MBL-ligand Expression Across LPS Conditions",
+    x = NULL,
+    y = "Normalized Expression"
+  )
+
+
+VlnPlot(pbmc, features = "Gal8-ligand", group.by = "predicted.celltype.l1",split.by = "Condition1", pt.size = 0) +
+    geom_boxplot(width = 0.85, outlier.shape = NA, alpha = 0.3)  +
+    ylim(0, 2) +
+    theme_classic() +
+    theme(
+        axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = "Galectin8-ligand Expression Across LPS Conditions",
+        x = NULL,
+        y = "Normalized Expression"
+    )
+
+
+
+VlnPlot(pbmc, features = "Gal3-ligand", group.by = "predicted.celltype.l1",split.by = "Condition1", pt.size = 0) +
+    geom_boxplot(width = 0.85, outlier.shape = NA, alpha = 0.3)  +
+    ylim(0, 3) +
+    theme_classic() +
+    theme(
+        axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = "Galectin9-ligand Expression Across LPS Conditions",
+        x = NULL,
+        y = "Normalized Expression"
+    )
+```
+
+
+
+
+
+
+```{R}
+#Fig S2D
+#Contour plots 
+# =====================================================
+# CONTINUE: Siglec15 vs Siglec9 2D density contour plot (CD8 T cells)
+# =====================================================
+
+# --- 1. Subset to CD8 T cells under TCR (24 hr) ---
+DefaultAssay(pbmc) <- "ADT"
+cd8_tcr <- subset(pbmc, subset = predicted.celltype.l1 == "CD8 T" & Condition1 == "TCR(24hr)")
+
+# --- 2. Compute geometric mean & define Siglec15 High/Low ---
+siglec15_vals <- FetchData(cd8_tcr, vars = "Siglec15-ligand")[, 1]
+siglec15_vals[siglec15_vals <= 0] <- 1e-6
+geo15_mean <- exp(mean(log(siglec15_vals), na.rm = TRUE))
+cd8_tcr$Siglec15_group <- ifelse(siglec15_vals > geo15_mean, "High", "Low")
+
+# --- 3. Compute Siglec9 values for the same cells ---
+siglec9_vals <- FetchData(cd8_tcr, vars = "Siglec9-ligand")[, 1]
+siglec9_vals[siglec9_vals <= 0] <- 1e-6
+geo9_mean <- exp(mean(log(siglec9_vals), na.rm = TRUE))
+cd8_tcr$Siglec9_group <- ifelse(siglec9_vals > geo9_mean, "High", "Low")
+
+# --- 4. Combine both Siglec groups into one 4-way factor ---
+cd8_tcr$combined_status <- paste0("S15_", cd8_tcr$Siglec15_group,
+                                  "_S9_",  cd8_tcr$Siglec9_group)
+cd8_tcr$combined_status <- factor(cd8_tcr$combined_status,
+  levels = c("S15_High_S9_High", "S15_High_S9_Low",
+             "S15_Low_S9_High", "S15_Low_S9_Low"))
+
+# --- 5. Extract ADT expression data for plotting ---
+expr_df <- FetchData(cd8_tcr, vars = c("Siglec15-ligand", "Siglec9-ligand", "combined_status"))
+colnames(expr_df) <- c("Siglec15", "Siglec9", "combined_status")
+
+# --- 6. Plot improved contour (overlay, publication-grade) ---
+library(ggplot2)
+
+ggplot(expr_df, aes(x = Siglec15, y = Siglec9, color = combined_status)) +
+  stat_density_2d(
+    geom = "density_2d",
+    contour_var = "ndensity",
+    size = 0.7,
+    alpha = 0.9
+  ) +
+  geom_point(aes(color = combined_status), alpha = 0.25, size = 0.8) +
+  scale_color_manual(values = c(
+    "S15_High_S9_High" = "#E74C3C",
+    "S15_High_S9_Low"  = "#F39C12",
+    "S15_Low_S9_High"  = "#3498DB",
+    "S15_Low_S9_Low"   = "#7F8C8D"
+  )) +
+  theme_classic(base_size = 15) +
+  labs(
+    title = "CD8 T cells (TCR 24 hr): Siglec15 vs Siglec9 Expression Density",
+    x = "Siglec15-ligand (ADT)",
+    y = "Siglec9-ligand (ADT)",
+    color = "Siglec15 × Siglec9 group"
+  ) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+    legend.position = "right",
+    axis.text = element_text(size = 12),
+    axis.title = element_text(size = 14)
+  )
+```
+
+
+
+
+
+
+```{R}
+#Fig S2F
+#for CD8 T cells
+library(Seurat)
+library(dplyr)
+library(pheatmap)
+library(RColorBrewer)
+
+DefaultAssay(pbmc) <- "RNA"
+cd4_all <- subset(pbmc, subset = predicted.celltype.l1 == "CD8 T")
+
+# ----------------------------------------------------
+# 1️⃣ Define IL2-driven and IL2-independent genes
+# ----------------------------------------------------
+il2_driven_genes <- c(
+    "IL2","IL2RA","IL2RB","IL2RG","STAT5A","STAT5B","JAK1","JAK3",
+    "SOCS1","SOCS3","CISH","BATF","IRF4","BCL2","FOXP3","CTLA4",
+    "TIGIT","TNFRSF4","TNFRSF9","TNFRSF18","ICOS","CD40LG","MYC",
+    "HIF1A","GZMB","PRF1","IFNG","CX3CR1","TBX21","EOMES"
+)
+
+il2_independent_genes <- c(
+    "STAT1","STAT2","IRF1","IRF7","IRF9","ISG15","IFIT1","MX1",
+    "OAS1","OAS2","IFI44","IFI6","GBP1","IL7R","CXCR3","CCR7",
+    "TCF7","LEF1","SELL","BACH2","BATF2","SOCS2","TYK2","STAT3",
+    "NFKB1","RELA","PRDM1","BCL6","HIF1A"
+)
+
+# Filter genes present in dataset
+all_genes <- unique(c(il2_driven_genes, il2_independent_genes))
+all_genes <- all_genes[all_genes %in% rownames(cd4_all)]
+
+# Label gene modules
+gene_module <- ifelse(all_genes %in% il2_driven_genes, "IL2-driven", "IL2-independent")
+names(gene_module) <- all_genes
+
+# ----------------------------------------------------
+# 2️⃣ Fetch ADT + RNA data
+# ----------------------------------------------------
+adt_vars <- c("adt_Siglec7-ligand","adt_Siglec9-ligand","adt_Siglec15-ligand")
+data_mat <- FetchData(cd4_all, vars = c(adt_vars, all_genes))
+
+# ----------------------------------------------------
+# 3️⃣ Compute Spearman correlations
+# ----------------------------------------------------
+cors <- sapply(adt_vars, function(siglec)
+    sapply(all_genes, function(g)
+        cor(data_mat[,siglec], data_mat[,g], method = "spearman"))
+)
+
+# rows = Siglecs, cols = genes
+cor_mat <- t(cors)
+cor_mat[!is.finite(cor_mat)] <- 0
+
+# ----------------------------------------------------
+# 4️⃣ Define colors and annotation (TOP bar for genes)
+# ----------------------------------------------------
+lim <- max(abs(cor_mat), na.rm = TRUE); if (lim == 0) lim <- 1
+breaks_seq <- seq(-lim, lim, length.out = 200)
+heat_cols <- colorRampPalette(c("navy","white","firebrick3"))(200)
+
+# Make annotation for top bar (genes)
+annotation_top <- data.frame(Module = gene_module[rownames(cor_mat)])
+rownames(annotation_top) <- rownames(cor_mat)
+ann_colors <- list(Module = c("IL2-driven" = "#e67e22", "IL2-independent" = "#3498db"))
+
+# ----------------------------------------------------
+# 4️⃣ Define colors and annotation (TOP bar for genes)
+# ----------------------------------------------------
+lim <- max(abs(cor_mat), na.rm = TRUE); if (lim == 0) lim <- 1
+breaks_seq <- seq(-lim, lim, length.out = 200)
+heat_cols <- colorRampPalette(c("navy","white","firebrick3"))(200)
+
+# Annotation for top bar — must match columns (genes)
+annotation_top <- data.frame(Module = gene_module[colnames(cor_mat)])
+rownames(annotation_top) <- colnames(cor_mat)
+
+ann_colors <- list(Module = c("IL2-driven" = "#e67e22",
+                              "IL2-independent" = "#3498db"))
+
+# ----------------------------------------------------
+# 5️⃣ Plot
+# ----------------------------------------------------
+pheatmap(
+    cor_mat,
+    color = heat_cols,
+    breaks = breaks_seq,
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    border_color = "black",
+    annotation_col = annotation_top,  # ✅ correctly aligns with columns
+    annotation_colors = ann_colors,
+    main = "Siglec–Gene correlations (CD8 T cells)",
+    fontsize_row = 8,
+    fontsize_col = 9,
+    cellwidth = 10,
+    cellheight = 10
+)
+```
+
+
+
+
+
+```{r}
+#Fig S2E
+library(Seurat)
+library(pheatmap)
+
+# ----------------------------
+# Gene lists (from the figure)
+# ----------------------------
+cd8_genes <- c("RELA","TNF","S1PR5","ITGA1","S1PR1","LAG3","PDCD1","CCR7","KLRG1","MCL1","CCL5",
+               "GNLY","FOS","CX3CR1","FGFBP2","GZMA","STAT1","REL","LEF1","BHLHE40","HAVCR2","HSPD1",
+               "TYROBP","CXCR6","BCL2A1","IRF1","GAPDH","KLF2","ENTPD1","TCF7","IFNG","HIF1A","ITGAE",
+               "CXCR4","PRDM1","TBX21","CD38","CD40LG","SELL","CXCR3","GZMH","JUN","PRF1","NFKB1",
+               "IRF4","BATF","STAT3","GZMK","FASLG","CCR5","ITGB1","TIGIT","CD8A","TOX","CXCL13",
+               "NKG7","KLRD1","GZMB","IL7R","CD69","CTLA4","CD8B","EOMES","NFATC1","IL2RA","MYC")
+
+nk_genes <- c("KLRF1","MYC","TBX21","IL18RAP","ITGAE","IL18R1","LAG3","KLRC2","BCL2A1","CXCR6",
+              "LILRB2","PDCD1","TIGIT","GZMK","S1PR1","NCR2","S1PR5","NCR3","IL15RA","CTLA4","HIF1A",
+              "IRF8","GNLY","FGFBP2","FASLG","CD226","IL2RB","MCL1","BHLHE40","KLRC3","BATF","ITGA1",
+              "GZMH","EOMES","NCR1","TOX","PRF1","PRDM1","LILRB1","KLRC1","CD69","KLRK1","IFNG",
+              "GZMB","GZMA","SLAMF7","NKG7","TNFSF10","KLRD1","KLRB1","KLRG1","TNF","CX3CR1")
+
+grp_lvls <- c("High + Low", "High + High", "Low + High", "Low + Low")   # Siglec 15L + Siglec 9L
+
+# =====================================================
+# CD8 T cells, TCR (24 hr)
+# =====================================================
+DefaultAssay(pbmc) <- "ADT"
+cd8_tcr <- subset(pbmc, subset = predicted.celltype.l1 == "CD8 T" & Condition1 == "TCR(24hr)")
+
+# Siglec15 / Siglec9 ligand High/Low by geometric mean
+s15 <- FetchData(cd8_tcr, vars = "Siglec15-ligand")[, 1]
+s15[s15 <= 0] <- 1e-6
+s9  <- FetchData(cd8_tcr, vars = "Siglec9-ligand")[, 1]
+s9[s9 <= 0] <- 1e-6
+cd8_tcr$Siglec_group <- factor(
+    paste(ifelse(s15 > exp(mean(log(s15), na.rm = TRUE)), "High", "Low"),
+          ifelse(s9  > exp(mean(log(s9),  na.rm = TRUE)), "High", "Low"), sep = " + "),
+    levels = grp_lvls)
+table(cd8_tcr$Siglec_group)   # cells per group (for the legend)
+
+# RNA: normalize, average per group, z-score
+DefaultAssay(cd8_tcr) <- "RNA"
+cd8_tcr <- NormalizeData(cd8_tcr)
+genes <- cd8_genes[cd8_genes %in% rownames(cd8_tcr[["RNA"]])]
+message(length(genes), " CD8 genes retained")
+expr_mat <- GetAssayData(cd8_tcr, slot = "data")[genes, ]
+
+avg_expr <- sapply(grp_lvls, function(g)
+    Matrix::rowMeans(expr_mat[, cd8_tcr$Siglec_group == g, drop = FALSE])
+)
+avg_scaled <- t(scale(t(avg_expr)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+pheatmap(
+    t(avg_scaled),
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    color = colorRampPalette(c("royalblue4","white","firebrick3"))(200),
+    main = "Functional genes in TCR stim CD8 T cells",
+    fontsize_col = 7,
+    fontsize_row = 9,
+    angle_col = 45,
+    border_color = "black",
+    cellwidth = 9,
+    cellheight = 9
+)
+
+# =====================================================
+# NK cells, TCR (24 hr)
+# =====================================================
+DefaultAssay(pbmc) <- "ADT"
+nk_tcr <- subset(pbmc, subset = predicted.celltype.l1 == "NK" & Condition1 == "TCR(24hr)")
+
+# Siglec15 / Siglec9 ligand High/Low by geometric mean
+s15 <- FetchData(nk_tcr, vars = "Siglec15-ligand")[, 1]
+s15[s15 <= 0] <- 1e-6
+s9  <- FetchData(nk_tcr, vars = "Siglec9-ligand")[, 1]
+s9[s9 <= 0] <- 1e-6
+nk_tcr$Siglec_group <- factor(
+    paste(ifelse(s15 > exp(mean(log(s15), na.rm = TRUE)), "High", "Low"),
+          ifelse(s9  > exp(mean(log(s9),  na.rm = TRUE)), "High", "Low"), sep = " + "),
+    levels = grp_lvls)
+table(nk_tcr$Siglec_group)   # cells per group (for the legend)
+
+# RNA: normalize, average per group, z-score
+DefaultAssay(nk_tcr) <- "RNA"
+nk_tcr <- NormalizeData(nk_tcr)
+genes <- nk_genes[nk_genes %in% rownames(nk_tcr[["RNA"]])]
+message(length(genes), " NK genes retained")
+expr_mat <- GetAssayData(nk_tcr, slot = "data")[genes, ]
+
+avg_expr <- sapply(grp_lvls, function(g)
+    Matrix::rowMeans(expr_mat[, nk_tcr$Siglec_group == g, drop = FALSE])
+)
+avg_scaled <- t(scale(t(avg_expr)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+pheatmap(
+    t(avg_scaled),
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    color = colorRampPalette(c("royalblue4","white","firebrick3"))(200),
+    main = "Functional genes in TCR stim NK cells",
+    fontsize_col = 7,
+    fontsize_row = 9,
+    angle_col = 45,
+    border_color = "black",
+    cellwidth = 9,
+    cellheight = 9
+)
+```
+
+
+
+
+```{R}
+#Fig S2G
+#Heatmap by ADT assay
+library(Seurat)
+library(dplyr)
+library(pheatmap)
+
+# ----------------------------------
+# 1️⃣ Define ADT features of interest
+# ----------------------------------
+adt_features <- c(
+    "Siglec7-ligand",
+    "Siglec9-ligand",
+    "Siglec15-ligand",
+    "DCSIGN-ligand",
+    "MBL-ligand",
+    "Gal8-ligand",
+    "Gal3-ligand"
+)
+
+# ----------------------------------
+# 2️⃣ Use ADT assay and filter valid features
+# ----------------------------------
+DefaultAssay(pbmc) <- "ADT"
+adt_features <- adt_features[adt_features %in% rownames(pbmc)]
+cat(length(adt_features), "ADT features found in object\n")
+
+# ----------------------------------
+# 3️⃣ Compute average ADT expression per Condition × Celltype
+# ----------------------------------
+pbmc$combo <- paste(pbmc$Condition1, pbmc$predicted.celltype.l1, sep = "_")
+
+avg_expr <- AverageExpression(
+    pbmc,
+    assays = "ADT",
+    features = adt_features,
+    group.by = "combo"
+)
+
+# Extract numeric matrix
+avg_mat <- if (is.list(avg_expr)) avg_expr$ADT else as.data.frame(avg_expr)
+avg_mat <- as.matrix(avg_mat[adt_features, , drop = FALSE])
+
+# ----------------------------------
+# 4️⃣ Rename Gal8/Gal3 to Galectin8/Galectin9 for display
+# ----------------------------------
+rownames(avg_mat) <- gsub("Gal8-ligand", "Galectin8-ligand", rownames(avg_mat))
+rownames(avg_mat) <- gsub("Gal3-ligand", "Galectin9-ligand", rownames(avg_mat))
+
+# ----------------------------------
+# 5️⃣ Z-score scale per feature
+# ----------------------------------
+avg_scaled <- t(scale(t(avg_mat)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+# ----------------------------------
+# 6️⃣ Interchange axes: conditions → x, ligands → y
+# ----------------------------------
+avg_scaled_t <- t(avg_scaled)
+
+# ----------------------------------
+# 7️⃣ Heatmap
+# ----------------------------------
+heat_cols <- colorRampPalette(c("navy", "white", "firebrick3"))(200)
+
+pheatmap(
+    avg_scaled_t,
+    color = heat_cols,
+    cluster_rows = TRUE,     # cluster conditions (x-axis)
+    cluster_cols = TRUE,     # cluster ligands (y-axis)
+    border_color = "black",
+    show_rownames = TRUE,
+    show_colnames = TRUE,
+    fontsize_row = 8,
+    fontsize_col = 7,
+    angle_col = 90,
+    cellwidth = 10,
+    cellheight = 10,
+    main = "PBMC ADT lectin-ligand profiles across Condition × Cell type\n(Conditions on X, Ligands on Y)"
+)
+```
+
+
+
+```{r}
+#Fig S2F
+#Correlations with IL2 dependent and independent signaing
+library(Seurat)
+library(dplyr)
+library(pheatmap)
+library(RColorBrewer)
+
+DefaultAssay(pbmc) <- "RNA"
+cd8_all <- subset(pbmc, subset = predicted.celltype.l1 == "CD8 T")
+
+# ----------------------------------------------------
+# 1️⃣ Define IL2-driven and IL2-independent genes
+# ----------------------------------------------------
+il2_driven_genes <- c(
+    "IL2","IL2RA","IL2RB","IL2RG","STAT5A","STAT5B","JAK1","JAK3",
+    "SOCS1","SOCS3","CISH","BATF","IRF4","BCL2","FOXP3","CTLA4",
+    "TIGIT","TNFRSF4","TNFRSF9","TNFRSF18","ICOS","CD40LG","MYC",
+    "HIF1A","GZMB","PRF1","IFNG","CX3CR1","TBX21","EOMES"
+)
+
+il2_independent_genes <- c(
+    "STAT1","STAT2","IRF1","IRF7","IRF9","ISG15","IFIT1","MX1",
+    "OAS1","OAS2","IFI44","IFI6","GBP1","IL7R","CXCR3","CCR7",
+    "TCF7","LEF1","SELL","BACH2","BATF2","SOCS2","TYK2","STAT3",
+    "NFKB1","RELA","PRDM1","BCL6","HIF1A"
+)
+
+# Filter genes present in dataset
+all_genes <- unique(c(il2_driven_genes, il2_independent_genes))
+all_genes <- all_genes[all_genes %in% rownames(cd8_all)]
+
+# Label gene modules
+gene_module <- ifelse(all_genes %in% il2_driven_genes, "IL2-driven", "IL2-independent")
+names(gene_module) <- all_genes
+
+# ----------------------------------------------------
+# 2️⃣ Fetch ADT + RNA data
+# ----------------------------------------------------
+adt_vars <- c("adt_Siglec7-ligand","adt_Siglec9-ligand","adt_Siglec15-ligand")
+data_mat <- FetchData(cd8_all, vars = c(adt_vars, all_genes))
+
+# ----------------------------------------------------
+# 3️⃣ Compute Spearman correlations
+# ----------------------------------------------------
+cors <- sapply(adt_vars, function(siglec)
+    sapply(all_genes, function(g)
+        cor(data_mat[,siglec], data_mat[,g], method = "spearman"))
+)
+
+# rows = Siglecs, cols = genes
+cor_mat <- t(cors)
+cor_mat[!is.finite(cor_mat)] <- 0
+
+# ----------------------------------------------------
+# 4️⃣ Define colors and annotation (TOP bar for genes)
+# ----------------------------------------------------
+lim <- max(abs(cor_mat), na.rm = TRUE); if (lim == 0) lim <- 1
+breaks_seq <- seq(-lim, lim, length.out = 200)
+heat_cols <- colorRampPalette(c("navy","white","firebrick3"))(200)
+
+# Make annotation for top bar (genes)
+annotation_top <- data.frame(Module = gene_module[rownames(cor_mat)])
+rownames(annotation_top) <- rownames(cor_mat)
+ann_colors <- list(Module = c("IL2-driven" = "#e67e22", "IL2-independent" = "#3498db"))
+
+# ----------------------------------------------------
+# 4️⃣ Define colors and annotation (TOP bar for genes)
+# ----------------------------------------------------
+lim <- max(abs(cor_mat), na.rm = TRUE); if (lim == 0) lim <- 1
+breaks_seq <- seq(-lim, lim, length.out = 200)
+heat_cols <- colorRampPalette(c("navy","white","firebrick3"))(200)
+
+# Annotation for top bar — must match columns (genes)
+annotation_top <- data.frame(Module = gene_module[colnames(cor_mat)])
+rownames(annotation_top) <- colnames(cor_mat)
+
+ann_colors <- list(Module = c("IL2-driven" = "#e67e22",
+                              "IL2-independent" = "#3498db"))
+
+# ----------------------------------------------------
+# 5️⃣ Plot
+# ----------------------------------------------------
+pheatmap(
+    cor_mat,
+    color = heat_cols,
+    breaks = breaks_seq,
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    border_color = "black",
+    annotation_col = annotation_top,  # ✅ correctly aligns with columns
+    annotation_colors = ann_colors,
+    main = "Siglec–Gene correlations (CD8 T cells)",
+    fontsize_row = 8,
+    fontsize_col = 9,
+    cellwidth = 10,
+    cellheight = 10
+)
+```
+
+
+
+```{R}
+#Fig S2H
+#all glycan genes
+library(Seurat)
+library(dplyr)
+library(pheatmap)
+
+# --------------------------------------
+# 1️⃣  Set default assay and gene list
+# --------------------------------------
+DefaultAssay(pbmc) <- "RNA"
+
+glyco_genes <- c(
+    # GALNT family
+    "GALNT1","GALNT2","GALNT3","GALNT4","GALNT6","GALNT7","GALNT8","GALNT9","GALNT10",
+    "GALNT11","GALNT12",
+    # Mucins
+    "MUC1","MUC3B","MUC4","MUC7","MUC8",
+    "MUC9","MUC10","MUC11","MUC12","MUC13","MUC15","MUC20","MUCL1",
+    # Core 1/2 synthases and extension enzymes
+    "C1GALT1","C1GALT1C1","GCNT1","GCNT2","GCNT3","GCNT4","GCNT6",
+    "B3GNT1","B3GNT2","B3GNT5","B3GNT7","B3GNT8","B3GNTL1",
+    "B3GALT2","B3GALT4","B3GALT6",
+    "B4GALT1","B4GALT2","B4GALT3","B4GALT4","B4GALT5",
+    # Fucosylation
+    "FKGP","FPGT","FUK","GMDS","POFUT1","POFUT2",
+    "FUT1","FUT3","FUT4","FUT8","FUT10","FUT11",
+    # Sialic acid metabolism
+    "CMAS","GNE","NANP","NANS","SLC35A1","SLC35C1","TSTA3",
+    # Sialyltransferases
+    "ST3GAL1","ST3GAL3","ST3GAL4","ST3GAL5","ST3GAL6",
+    "ST6GAL1","ST6GALNAC1","ST6GALNAC2","ST6GALNAC3",
+    "ST6GALNAC4","ST6GALNAC6",
+    "ST8SIA1","ST8SIA3","ST8SIA4","ST8SIA6",
+    # Sialidases
+    "NEU1","NEU2","NEU3","NEU4"
+)
+
+# Keep only genes present in dataset
+glyco_genes <- glyco_genes[glyco_genes %in% rownames(pbmc)]
+message(length(glyco_genes), " glyco genes found in PBMC object")
+
+# --------------------------------------
+# 2️⃣  Compute average expression per Condition × Cell type
+# --------------------------------------
+pbmc$combo <- paste(pbmc$Condition1, pbmc$predicted.celltype.l1, sep = "_")
+
+avg_expr <- AverageExpression(
+    pbmc,
+    assays = "RNA",
+    features = glyco_genes,
+    group.by = "combo"
+)
+
+# Extract matrix
+avg_mat <- if (is.list(avg_expr)) avg_expr$RNA else as.data.frame(avg_expr)
+avg_mat <- as.matrix(avg_mat[glyco_genes, , drop = FALSE])
+
+# --------------------------------------
+# 3️⃣  Z-score scale by gene
+# --------------------------------------
+avg_scaled <- t(scale(t(avg_mat)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+# Define symmetric color scale centered at 0
+lim <- max(abs(avg_scaled))
+heat_cols <- colorRampPalette(c("navy", "white", "firebrick3"))(200)
+breaks_seq <- seq(-lim, lim, length.out = 200)
+
+# --------------------------------------
+# 4️⃣  Plot (Genes on Y-axis, Conditions on X-axis)
+# --------------------------------------
+pheatmap(
+    avg_scaled,
+    color = heat_cols,
+    breaks = breaks_seq,
+    cluster_rows = TRUE,     # cluster conditions × cell types
+    cluster_cols = TRUE,     # cluster genes
+    border_color = "black",
+    show_rownames = TRUE,
+    show_colnames = TRUE,
+    fontsize_row = 9,
+    fontsize_col = 6,
+    angle_col = 90,
+    main = "PBMC Glycosylation Gene Programs by Condition × Cell type\n(0 = White)",
+    cellwidth = 10,
+    cellheight = 10
+)
+
+# --------------------------------------
+# 5️⃣  Transposed version (Conditions on Y-axis, Genes on X-axis)
+# --------------------------------------
+avg_scaled_t <- t(avg_scaled)
+lim_t <- max(abs(avg_scaled_t))
+breaks_seq_t <- seq(-lim_t, lim_t, length.out = 200)
+
+pheatmap(
+    avg_scaled_t,
+    color = heat_cols,
+    breaks = breaks_seq_t,
+    cluster_rows = TRUE,      # cluster conditions (Y-axis)
+    cluster_cols = TRUE,      # cluster genes (X-axis)
+    border_color = "black",
+    show_rownames = TRUE,
+    show_colnames = TRUE,
+    fontsize_row = 8,
+    fontsize_col = 6,
+    angle_col = 90,
+    main = "PBMC Glyco-gene Expression (Condition × Celltype on X, 0 = White)",
+    cellwidth = 10,
+    cellheight = 10
+)
+```
+
+
+Add a new chunk by clicking the *Insert Chunk* button on the toolbar or by pressing *Ctrl+Alt+I*.
+
+When you save the notebook, an HTML file containing the code and output will be saved alongside it (click the *Preview* button or press *Ctrl+Shift+K* to preview the HTML file).
+
+The preview shows you a rendered HTML copy of the contents of the editor. Consequently, unlike *Knit*, *Preview* does not run any R code chunks. Instead, the output of the chunk when it was last run in the editor is displayed.
