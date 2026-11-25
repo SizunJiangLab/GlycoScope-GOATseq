@@ -1,0 +1,2869 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you execute code within the notebook, the results appear beneath the code. 
+
+Try executing this chunk by clicking the *Run* button within the chunk or by placing your cursor inside it and pressing *Ctrl+Shift+Enter*. 
+
+```{r}
+#Fig 3B-3C
+pbmcx<- readRDS("path to pbmc_paper_final.rds")
+pbmc<-pbmcx
+DimPlot(pbmc, group.by = "Condition1")
+DimPlot(pbmc, group.by = "predicted.celltype.l1")
+```
+
+
+```{r}
+
+#Fig 3D-3E
+pbmc<-subset(pbmc, subset=Condition1 %in% c("WT","LPS(4hr)+IgG-Control","LPS(4hr)+S7/9-Block"))
+#Subsetting to CD4 T cells
+CD4T<- subset(pbmc, subset=predicted.celltype.l1 %in% c("CD4 T"))
+#Loading libraries
+library(Seurat)
+library(ggplot2)
+library(ggridges)
+library(rstatix)
+library(dplyr)
+
+lvls    <- c("WT","LPS(4hr)+IgG-Control","LPS(4hr)+S7/9-Block")
+feature <- "Siglec9-ligand"
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+# --- geometry for brackets ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+tick   <- xrange * 0.02
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    )
+# --- add vertical brackets ---
+for (i in seq_len(nrow(stat.test))) {
+    s <- stat.test[i, ]
+    
+    p <- p +
+        annotate(
+            "segment",
+            x = s$x_bracket,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y2
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y1
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y2,
+            yend = s$y2
+        ) +
+        annotate(
+            "text",
+            x = s$x_bracket + tick,
+            y = (s$y1 + s$y2) / 2,
+            label = s$p.adj.signif,
+            angle = 90,
+            size = 4
+        )
+}
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+
+
+
+
+lvls    <- c("WT","LPS(4hr)+IgG-Control","LPS(4hr)+S7/9-Block")
+feature <- "Siglec15-ligand"
+
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+
+# --- geometry for brackets ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+tick   <- xrange * 0.02
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    )
+
+# --- add vertical brackets ---
+for (i in seq_len(nrow(stat.test))) {
+    s <- stat.test[i, ]
+    
+    p <- p +
+        annotate(
+            "segment",
+            x = s$x_bracket,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y2
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y1
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y2,
+            yend = s$y2
+        ) +
+        annotate(
+            "text",
+            x = s$x_bracket + tick,
+            y = (s$y1 + s$y2) / 2,
+            label = s$p.adj.signif,
+            angle = 90,
+            size = 4
+        )
+}
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+
+pbmc<-pbmcx
+pbmc<-subset(pbmc, subset=Condition1 %in% c("WT","TCR(24hr)+IgG-Control","TCR(24hr)+S7/9-Block"))
+#Subsetting to CD4 T cells
+CD4T<- subset(pbmc, subset=predicted.celltype.l1 %in% c("CD4 T"))
+#Loading libraries
+library(Seurat)
+library(ggplot2)
+library(ggridges)
+library(rstatix)
+library(dplyr)
+
+lvls    <- c("WT", "TCR(24hr)+IgG-Control", "TCR(24hr)+S7/9-Block")
+feature <- "Siglec9-ligand"
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+# --- geometry for brackets ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+tick   <- xrange * 0.02
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    )
+# --- add vertical brackets ---
+for (i in seq_len(nrow(stat.test))) {
+    s <- stat.test[i, ]
+    
+    p <- p +
+        annotate(
+            "segment",
+            x = s$x_bracket,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y2
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y1
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y2,
+            yend = s$y2
+        ) +
+        annotate(
+            "text",
+            x = s$x_bracket + tick,
+            y = (s$y1 + s$y2) / 2,
+            label = s$p.adj.signif,
+            angle = 90,
+            size = 4
+        )
+}
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+
+
+
+
+lvls    <- c("WT", "TCR(24hr)+IgG-Control", "TCR(24hr)+S7/9-Block")
+feature <- "Siglec15-ligand"
+
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+
+# --- geometry for brackets ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+tick   <- xrange * 0.02
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    )
+
+# --- add vertical brackets ---
+for (i in seq_len(nrow(stat.test))) {
+    s <- stat.test[i, ]
+    
+    p <- p +
+        annotate(
+            "segment",
+            x = s$x_bracket,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y2
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y1
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y2,
+            yend = s$y2
+        ) +
+        annotate(
+            "text",
+            x = s$x_bracket + tick,
+            y = (s$y1 + s$y2) / 2,
+            label = s$p.adj.signif,
+            angle = 90,
+            size = 4
+        )
+}
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+```
+
+
+
+
+```{r}
+#Fig 3F
+pbmc<-pbmcx
+pbmc<-subset(pbmc, subset=Condition1 %in% c("WT","LPS(4hr)+IgG-Control","LPS(4hr)+S7/9-Block"))
+library(nichenetr) # Please update to v2.0.4
+library(Seurat)
+library(SeuratObject)
+library(tidyverse)
+
+Idents(pbmc)<-pbmc@meta.data$Condition1
+DefaultAssay(pbmc)<-"RNA"
+#pbmc<-subset(pbmc, subset=pbmc$Hash_classification.global==c("Singlet"))
+sialidase_object <- subset(pbmc, idents = c("LPS(4hr)+S7/9-Block","LPS(4hr)+IgG-Control"))
+
+#Read in interaction pair analyses
+organism <- "human"
+
+if(organism == "human"){
+    lr_network <- readRDS(url("https://zenodo.org/record/7074291/files/lr_network_human_21122021.rds"))
+    ligand_target_matrix <- readRDS(url("https://zenodo.org/record/7074291/files/ligand_target_matrix_nsga2r_final.rds"))
+    weighted_networks <- readRDS(url("https://zenodo.org/record/7074291/files/weighted_networks_nsga2r_final.rds"))
+} else if(organism == "mouse"){
+    lr_network <- readRDS(url("https://zenodo.org/record/7074291/files/lr_network_mouse_21122021.rds"))
+    ligand_target_matrix <- readRDS(url("https://zenodo.org/record/7074291/files/ligand_target_matrix_nsga2r_final_mouse.rds"))
+    weighted_networks <- readRDS(url("https://zenodo.org/record/7074291/files/weighted_networks_nsga2r_final_mouse.rds"))
+    
+}
+
+lr_network <- lr_network %>% distinct(from, to)
+head(lr_network)
+
+
+
+seuratObj<-sialidase_object
+Idents(seuratObj)<-"predicted.celltype.l1"
+receiver <- c("B", "NK",  "CD4 T", "CD8 T","Mono")
+expressed_genes_receiver <- get_expressed_genes(receiver, seuratObj, pct = 0.05)
+
+sender_celltypes <- c("B", "NK",  "CD4 T", "CD8 T","Mono")
+list_expressed_genes_sender <- sender_celltypes %>% unique() %>% lapply(get_expressed_genes, seuratObj, 0.05)
+expressed_genes_sender <- list_expressed_genes_sender %>% unlist() %>% unique()
+
+all_ligands <- unique(lr_network$from)
+all_receptors <- unique(lr_network$to)
+
+expressed_ligands <- intersect(all_ligands, expressed_genes_sender)
+expressed_receptors <- intersect(all_receptors, expressed_genes_receiver)
+
+potential_ligands <- lr_network %>% filter(from %in% expressed_ligands & to %in% expressed_receptors) %>%
+    pull(from) %>% unique()
+
+
+# 2. Define the gene set of interest
+condition_oi <-  "LPS(4hr)+IgG-Control"
+condition_reference <- "LPS(4hr)+S7/9-Block"
+
+seurat_obj_receiver <- subset(seuratObj, idents = receiver)
+Idents(seurat_obj_receiver)<-"Condition1"
+DE_table_receiver <-  FindMarkers(object = seurat_obj_receiver,
+                                  ident.1 = condition_oi, ident.2 = condition_reference,
+                                  group.by = "Condition1", 
+                                  min.pct = 0.05) %>% rownames_to_column("gene")
+
+geneset_oi <- DE_table_receiver %>% filter(p_val_adj <= 0.05 & abs(avg_log2FC) >= 0.25) %>% pull(gene)
+geneset_oi <- geneset_oi %>% .[. %in% rownames(ligand_target_matrix)]
+
+# 3. Define background genes
+background_expressed_genes <- expressed_genes_receiver %>% .[. %in% rownames(ligand_target_matrix)]
+
+# 4. Perform NicheNet ligand activity analysis
+ligand_activities <- predict_ligand_activities(geneset = geneset_oi,
+                                               background_expressed_genes = background_expressed_genes,
+                                               ligand_target_matrix = ligand_target_matrix,
+                                               potential_ligands = potential_ligands)
+
+ligand_activities <- ligand_activities %>%
+    arrange(-aupr_corrected) %>%
+    mutate(rank = rank(-aupr_corrected))
+
+
+
+
+lr_network_filtered <-  lr_network %>% filter(from %in% expressed_ligands & to %in% expressed_receptors)
+
+info_tables <- generate_info_tables(seuratObj,
+                                    celltype_colname = "predicted.celltype.l1",
+                                    senders_oi = sender_celltypes,
+                                    receivers_oi = receiver,
+                                    lr_network = lr_network_filtered,
+                                    condition_colname = "Condition1",
+                                    condition_oi = condition_oi,
+                                    condition_reference = condition_reference,
+                                    scenario = "case_control")
+
+names(info_tables)
+## [1] "sender_receiver_de"   "sender_receiver_info" "lr_condition_de"
+
+info_tables$sender_receiver_de %>% head()
+info_tables$lr_condition_de %>% head()
+
+prior_table <- generate_prioritization_tables(info_tables$sender_receiver_info,
+                                              info_tables$sender_receiver_de,
+                                              ligand_activities,
+                                              info_tables$lr_condition_de,
+                                              scenario = "case_control")
+
+prior_table %>% head
+
+prior_table %>% select(c('sender', 'receiver', 'ligand', 'receptor', 'scaled_p_val_adapted_ligand', 'scaled_p_val_adapted_receptor', 'scaled_avg_exprs_ligand', 'scaled_avg_exprs_receptor', 'scaled_p_val_adapted_ligand_group', 'scaled_p_val_adapted_receptor_group', 'scaled_activity'))
+
+# Only calculate DE for Sialidase condition, with genes that are in the ligand-receptor network
+DE_table <- FindAllMarkers(subset(seuratObj),
+                           min.pct = 0, logfc.threshold = 0, return.thresh = 1,
+                           features = unique(unlist(lr_network_filtered))) 
+
+# Average expression information - only for Sialidase condition
+expression_info <- get_exprs_avg(seuratObj, "predicted.celltype.l1", condition_colname = "Condition1", condition_oi = condition_oi,
+                                 features = unique(unlist(lr_network_filtered)))
+
+# Calculate condition specificity - only for datasets with two conditions!
+condition_markers <- FindMarkers(object = seuratObj, ident.1 = condition_oi, ident.2 = condition_reference,
+                                 group.by = "Condition1", min.pct = 0, logfc.threshold = 0,
+                                 features = unique(unlist(lr_network_filtered))) %>% rownames_to_column("gene")
+
+# Combine DE of senders and receivers -> used for prioritization
+processed_DE_table <- process_table_to_ic(DE_table, table_type = "celltype_DE", lr_network_filtered,
+                                          senders_oi = sender_celltypes, receivers_oi = receiver)
+
+processed_expr_table <- process_table_to_ic(expression_info, table_type = "expression", lr_network_filtered)
+
+processed_condition_markers <- process_table_to_ic(condition_markers, table_type = "group_DE", lr_network_filtered)
+
+
+
+
+
+
+
+prioritizing_weights = c("de_ligand" = 1,
+                         "de_receptor" = 1,
+                         "activity_scaled" = 1,
+                         "exprs_ligand" = 1,
+                         "exprs_receptor" = 1,
+                         "ligand_condition_specificity" = 1,
+                         "receptor_condition_specificity" = 1)
+
+prior_table <- generate_prioritization_tables(processed_expr_table,
+                                              processed_DE_table,
+                                              ligand_activities,
+                                              processed_condition_markers,
+                                              prioritizing_weights)
+
+prior_table %>% head
+
+
+
+nichenet_outputs <- lapply(c("B", "NK",  "CD4 T", "CD8 T","Mono"), function(receiver_ct){
+    output <- nichenet_seuratobj_aggregate(receiver = receiver_ct,
+                                           seurat_obj = seuratObj,
+                                           condition_colname = "Condition1",
+                                           condition_oi = condition_oi,
+                                           condition_reference = condition_reference,
+                                           sender = sender_celltypes,
+                                           ligand_target_matrix = ligand_target_matrix,
+                                           lr_network = lr_network,
+                                           weighted_networks = weighted_networks,
+                                           expression_pct = 0.05)
+    
+    # Add receiver cell type in ligand activity table
+    output$ligand_activities$receiver <- receiver_ct 
+    return(output)
+})
+
+
+
+
+# Calculate prioritization criteria for each receiver cell type
+info_tables <- lapply(nichenet_outputs, function(output) {
+    lr_network_filtered <-  lr_network %>% select(from, to) %>% 
+        filter(from %in% output$ligand_activities$test_ligand & 
+                   to %in% output$background_expressed_genes) 
+    
+    generate_info_tables(seuratObj, 
+                         celltype_colname = "predicted.celltype.l1", 
+                         senders_oi = sender_celltypes, 
+                         receivers_oi = unique(output$ligand_activities$receiver), 
+                         lr_network_filtered = lr_network_filtered, 
+                         condition_colname = "Condition1", 
+                         condition_oi = condition_oi, 
+                         condition_reference = condition_reference, 
+                         scenario = "case_control") 
+})
+
+
+# bind rows of each element of info_tables using pmap
+info_tables_combined <- purrr::pmap(info_tables, bind_rows)
+ligand_activities_combined <- purrr::map_dfr(nichenet_outputs, "ligand_activities")
+
+prior_table_combined <- generate_prioritization_tables(
+    sender_receiver_info = info_tables_combined$sender_receiver_info %>% distinct,
+    sender_receiver_de = info_tables_combined$sender_receiver_de,
+    ligand_activities = ligand_activities_combined,
+    lr_condition_de = info_tables_combined$lr_condition_de %>% distinct,
+    scenario = "case_control")
+
+head(prior_table_combined)
+
+
+
+# bind rows of each element of info_tables using pmap
+info_tables_combined <- purrr::pmap(info_tables, bind_rows)
+ligand_activities_combined <- purrr::map_dfr(nichenet_outputs, "ligand_activities")
+
+prior_table_combined <- generate_prioritization_tables(
+    sender_receiver_info = info_tables_combined$sender_receiver_info %>% distinct,
+    sender_receiver_de = info_tables_combined$sender_receiver_de,
+    ligand_activities = ligand_activities_combined,
+    lr_condition_de = info_tables_combined$lr_condition_de %>% distinct,
+    scenario = "case_control")
+
+head(prior_table_combined)
+
+
+
+
+
+
+
+
+# Get top n ligand-receptor pairs
+prior_table_oi <- prior_table_combined %>% slice_max(prioritization_score, n = 100)
+
+prior_table_oi <- prior_table_oi %>% distinct(sender, receiver, ligand, receptor, .keep_all = TRUE)
+prior_table_oi <- prior_table_oi %>%
+    distinct(ligand, receptor, .keep_all = TRUE)
+
+# Define colors for senders and receivers
+senders_receivers <- prior_table_oi %>% select(sender, receiver) %>% unlist %>% unique %>% sort
+celltype_colors <- RColorBrewer::brewer.pal(length(senders_receivers), name = 'Set3') %>%
+    magrittr::set_names(senders_receivers)
+
+library(circlize)
+
+
+
+circos.par(
+    track.height = 0.07,
+    gap.degree   = 4,
+    points.overflow.warning = FALSE,
+    track.margin = c(0.01, 0.01),
+    cell.padding = c(0, 0, 0, 0)
+)
+
+# Reduce label size:
+# circos_track(...) inside make_circos_lr will inherit this default size
+circos.par("track.margin" = c(0.01, 0.01))
+par(family = "sans")       # uses Helvetica/Arial automatically
+par(cex = 0.55)
+
+# Now re-run your plot
+circos_plot <- make_circos_lr(
+    prior_table_oi,
+    colors_sender   = celltype_colors,
+    colors_receiver = celltype_colors
+)
+circos_plot
+
+
+
+#1.check cells already subset and LR networks are there
+
+
+# 2. Define the gene set of interest
+condition_oi <-  "LPS(4hr)+S7/9-Block"
+condition_reference <- "LPS(4hr)+IgG-Control"
+
+seurat_obj_receiver <- subset(seuratObj, idents = receiver)
+Idents(seurat_obj_receiver)<-"Condition1"
+DE_table_receiver <-  FindMarkers(object = seurat_obj_receiver,
+                                  ident.1 = condition_oi, ident.2 = condition_reference,
+                                  group.by = "Condition1", 
+                                  min.pct = 0.05) %>% rownames_to_column("gene")
+
+geneset_oi <- DE_table_receiver %>% filter(p_val_adj <= 0.05 & abs(avg_log2FC) >= 0.25) %>% pull(gene)
+geneset_oi <- geneset_oi %>% .[. %in% rownames(ligand_target_matrix)]
+
+# 3. Define background genes
+background_expressed_genes <- expressed_genes_receiver %>% .[. %in% rownames(ligand_target_matrix)]
+
+# 4. Perform NicheNet ligand activity analysis
+ligand_activities <- predict_ligand_activities(geneset = geneset_oi,
+                                               background_expressed_genes = background_expressed_genes,
+                                               ligand_target_matrix = ligand_target_matrix,
+                                               potential_ligands = potential_ligands)
+
+ligand_activities <- ligand_activities %>%
+    arrange(-aupr_corrected) %>%
+    mutate(rank = rank(-aupr_corrected))
+
+
+
+
+lr_network_filtered <-  lr_network %>% filter(from %in% expressed_ligands & to %in% expressed_receptors)
+
+info_tables <- generate_info_tables(seuratObj,
+                                    celltype_colname = "predicted.celltype.l1",
+                                    senders_oi = sender_celltypes,
+                                    receivers_oi = receiver,
+                                    lr_network = lr_network_filtered,
+                                    condition_colname = "Condition1",
+                                    condition_oi = condition_oi,
+                                    condition_reference = condition_reference,
+                                    scenario = "case_control")
+
+names(info_tables)
+## [1] "sender_receiver_de"   "sender_receiver_info" "lr_condition_de"
+
+info_tables$sender_receiver_de %>% head()
+info_tables$lr_condition_de %>% head()
+
+prior_table <- generate_prioritization_tables(info_tables$sender_receiver_info,
+                                              info_tables$sender_receiver_de,
+                                              ligand_activities,
+                                              info_tables$lr_condition_de,
+                                              scenario = "case_control")
+
+prior_table %>% head
+
+prior_table %>% select(c('sender', 'receiver', 'ligand', 'receptor', 'scaled_p_val_adapted_ligand', 'scaled_p_val_adapted_receptor', 'scaled_avg_exprs_ligand', 'scaled_avg_exprs_receptor', 'scaled_p_val_adapted_ligand_group', 'scaled_p_val_adapted_receptor_group', 'scaled_activity'))
+
+# Only calculate DE for Sialidase condition, with genes that are in the ligand-receptor network
+DE_table <- FindAllMarkers(subset(seuratObj),
+                           min.pct = 0, logfc.threshold = 0, return.thresh = 1,
+                           features = unique(unlist(lr_network_filtered))) 
+
+# Average expression information - only for Sialidase condition
+expression_info <- get_exprs_avg(seuratObj, "predicted.celltype.l1", condition_colname = "Condition1", condition_oi = condition_oi,
+                                 features = unique(unlist(lr_network_filtered)))
+
+# Calculate condition specificity - only for datasets with two conditions!
+condition_markers <- FindMarkers(object = seuratObj, ident.1 = condition_oi, ident.2 = condition_reference,
+                                 group.by = "Condition1", min.pct = 0, logfc.threshold = 0,
+                                 features = unique(unlist(lr_network_filtered))) %>% rownames_to_column("gene")
+
+# Combine DE of senders and receivers -> used for prioritization
+processed_DE_table <- process_table_to_ic(DE_table, table_type = "celltype_DE", lr_network_filtered,
+                                          senders_oi = sender_celltypes, receivers_oi = receiver)
+
+processed_expr_table <- process_table_to_ic(expression_info, table_type = "expression", lr_network_filtered)
+
+processed_condition_markers <- process_table_to_ic(condition_markers, table_type = "group_DE", lr_network_filtered)
+
+
+
+
+
+
+
+prioritizing_weights = c("de_ligand" = 1,
+                         "de_receptor" = 1,
+                         "activity_scaled" = 1,
+                         "exprs_ligand" = 1,
+                         "exprs_receptor" = 1,
+                         "ligand_condition_specificity" = 1,
+                         "receptor_condition_specificity" = 1)
+
+prior_table <- generate_prioritization_tables(processed_expr_table,
+                                              processed_DE_table,
+                                              ligand_activities,
+                                              processed_condition_markers,
+                                              prioritizing_weights)
+
+prior_table %>% head
+
+
+
+nichenet_outputs <- lapply(c("B", "NK",  "CD4 T", "CD8 T","Mono"), function(receiver_ct){
+    output <- nichenet_seuratobj_aggregate(receiver = receiver_ct,
+                                           seurat_obj = seuratObj,
+                                           condition_colname = "Condition1",
+                                           condition_oi = condition_oi,
+                                           condition_reference = condition_reference,
+                                           sender = sender_celltypes,
+                                           ligand_target_matrix = ligand_target_matrix,
+                                           lr_network = lr_network,
+                                           weighted_networks = weighted_networks,
+                                           expression_pct = 0.05)
+    
+    # Add receiver cell type in ligand activity table
+    output$ligand_activities$receiver <- receiver_ct 
+    return(output)
+})
+
+
+
+
+# Calculate prioritization criteria for each receiver cell type
+info_tables <- lapply(nichenet_outputs, function(output) {
+    lr_network_filtered <-  lr_network %>% select(from, to) %>% 
+        filter(from %in% output$ligand_activities$test_ligand & 
+                   to %in% output$background_expressed_genes) 
+    
+    generate_info_tables(seuratObj, 
+                         celltype_colname = "predicted.celltype.l1", 
+                         senders_oi = sender_celltypes, 
+                         receivers_oi = unique(output$ligand_activities$receiver), 
+                         lr_network_filtered = lr_network_filtered, 
+                         condition_colname = "Condition1", 
+                         condition_oi = condition_oi, 
+                         condition_reference = condition_reference, 
+                         scenario = "case_control") 
+})
+
+
+# bind rows of each element of info_tables using pmap
+info_tables_combined <- purrr::pmap(info_tables, bind_rows)
+ligand_activities_combined <- purrr::map_dfr(nichenet_outputs, "ligand_activities")
+
+prior_table_combined <- generate_prioritization_tables(
+    sender_receiver_info = info_tables_combined$sender_receiver_info %>% distinct,
+    sender_receiver_de = info_tables_combined$sender_receiver_de,
+    ligand_activities = ligand_activities_combined,
+    lr_condition_de = info_tables_combined$lr_condition_de %>% distinct,
+    scenario = "case_control")
+
+head(prior_table_combined)
+
+
+
+# bind rows of each element of info_tables using pmap
+info_tables_combined <- purrr::pmap(info_tables, bind_rows)
+ligand_activities_combined <- purrr::map_dfr(nichenet_outputs, "ligand_activities")
+
+prior_table_combined <- generate_prioritization_tables(
+    sender_receiver_info = info_tables_combined$sender_receiver_info %>% distinct,
+    sender_receiver_de = info_tables_combined$sender_receiver_de,
+    ligand_activities = ligand_activities_combined,
+    lr_condition_de = info_tables_combined$lr_condition_de %>% distinct,
+    scenario = "case_control")
+
+head(prior_table_combined)
+
+
+
+
+
+
+
+
+# Get top n ligand-receptor pairs
+prior_table_oi <- prior_table_combined %>% slice_max(prioritization_score, n = 100)
+
+prior_table_oi <- prior_table_oi %>% distinct(sender, receiver, ligand, receptor, .keep_all = TRUE)
+prior_table_oi <- prior_table_oi %>%
+    distinct(ligand, receptor, .keep_all = TRUE)
+
+# Define colors for senders and receivers
+senders_receivers <- prior_table_oi %>% select(sender, receiver) %>% unlist %>% unique %>% sort
+celltype_colors <- RColorBrewer::brewer.pal(length(senders_receivers), name = 'Set3') %>%
+    magrittr::set_names(senders_receivers)
+
+library(circlize)
+
+
+
+circos.par(
+    track.height = 0.07,
+    gap.degree   = 4,
+    points.overflow.warning = FALSE,
+    track.margin = c(0.01, 0.01),
+    cell.padding = c(0, 0, 0, 0)
+)
+
+# Reduce label size:
+# circos_track(...) inside make_circos_lr will inherit this default size
+circos.par("track.margin" = c(0.01, 0.01))
+par(family = "sans")       # uses Helvetica/Arial automatically
+par(cex = 0.55)
+
+# Now re-run your plot
+circos_plot <- make_circos_lr(
+    prior_table_oi,
+    colors_sender   = celltype_colors,
+    colors_receiver = celltype_colors
+)
+circos_plot
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+```{r}
+#Fig 3G
+pbmc<-pbmcx
+pbmc<-subset(pbmc, subset=Condition1 %in% c("WT","TCR(24hr)+IgG-Control","TCR(24hr)+S7/9-Block"))
+library(nichenetr) # Please update to v2.0.4
+library(Seurat)
+library(SeuratObject)
+library(tidyverse)
+
+Idents(pbmc)<-pbmc@meta.data$Condition1
+DefaultAssay(pbmc)<-"RNA"
+#pbmc<-subset(pbmc, subset=pbmc$Hash_classification.global==c("Singlet"))
+sialidase_object <- subset(pbmc, idents = c("TCR(24hr)+S7/9-Block","TCR(24hr)+IgG-Control"))
+
+#Read in interaction pair analyses
+organism <- "human"
+
+if(organism == "human"){
+    lr_network <- readRDS(url("https://zenodo.org/record/7074291/files/lr_network_human_21122021.rds"))
+    ligand_target_matrix <- readRDS(url("https://zenodo.org/record/7074291/files/ligand_target_matrix_nsga2r_final.rds"))
+    weighted_networks <- readRDS(url("https://zenodo.org/record/7074291/files/weighted_networks_nsga2r_final.rds"))
+} else if(organism == "mouse"){
+    lr_network <- readRDS(url("https://zenodo.org/record/7074291/files/lr_network_mouse_21122021.rds"))
+    ligand_target_matrix <- readRDS(url("https://zenodo.org/record/7074291/files/ligand_target_matrix_nsga2r_final_mouse.rds"))
+    weighted_networks <- readRDS(url("https://zenodo.org/record/7074291/files/weighted_networks_nsga2r_final_mouse.rds"))
+    
+}
+
+lr_network <- lr_network %>% distinct(from, to)
+head(lr_network)
+
+
+
+seuratObj<-sialidase_object
+Idents(seuratObj)<-"predicted.celltype.l1"
+receiver <- c("B", "NK",  "CD4 T", "CD8 T","Mono")
+expressed_genes_receiver <- get_expressed_genes(receiver, seuratObj, pct = 0.05)
+
+sender_celltypes <- c("B", "NK",  "CD4 T", "CD8 T","Mono")
+list_expressed_genes_sender <- sender_celltypes %>% unique() %>% lapply(get_expressed_genes, seuratObj, 0.05)
+expressed_genes_sender <- list_expressed_genes_sender %>% unlist() %>% unique()
+
+all_ligands <- unique(lr_network$from)
+all_receptors <- unique(lr_network$to)
+
+expressed_ligands <- intersect(all_ligands, expressed_genes_sender)
+expressed_receptors <- intersect(all_receptors, expressed_genes_receiver)
+
+potential_ligands <- lr_network %>% filter(from %in% expressed_ligands & to %in% expressed_receptors) %>%
+    pull(from) %>% unique()
+
+
+# 2. Define the gene set of interest
+condition_oi <-  "TCR(24hr)+IgG-Control"
+condition_reference <- "TCR(24hr)+S7/9-Block"
+
+seurat_obj_receiver <- subset(seuratObj, idents = receiver)
+Idents(seurat_obj_receiver)<-"Condition1"
+DE_table_receiver <-  FindMarkers(object = seurat_obj_receiver,
+                                  ident.1 = condition_oi, ident.2 = condition_reference,
+                                  group.by = "Condition1", 
+                                  min.pct = 0.05) %>% rownames_to_column("gene")
+
+geneset_oi <- DE_table_receiver %>% filter(p_val_adj <= 0.05 & abs(avg_log2FC) >= 0.25) %>% pull(gene)
+geneset_oi <- geneset_oi %>% .[. %in% rownames(ligand_target_matrix)]
+
+# 3. Define background genes
+background_expressed_genes <- expressed_genes_receiver %>% .[. %in% rownames(ligand_target_matrix)]
+
+# 4. Perform NicheNet ligand activity analysis
+ligand_activities <- predict_ligand_activities(geneset = geneset_oi,
+                                               background_expressed_genes = background_expressed_genes,
+                                               ligand_target_matrix = ligand_target_matrix,
+                                               potential_ligands = potential_ligands)
+
+ligand_activities <- ligand_activities %>%
+    arrange(-aupr_corrected) %>%
+    mutate(rank = rank(-aupr_corrected))
+
+
+
+
+lr_network_filtered <-  lr_network %>% filter(from %in% expressed_ligands & to %in% expressed_receptors)
+
+info_tables <- generate_info_tables(seuratObj,
+                                    celltype_colname = "predicted.celltype.l1",
+                                    senders_oi = sender_celltypes,
+                                    receivers_oi = receiver,
+                                    lr_network = lr_network_filtered,
+                                    condition_colname = "Condition1",
+                                    condition_oi = condition_oi,
+                                    condition_reference = condition_reference,
+                                    scenario = "case_control")
+
+names(info_tables)
+## [1] "sender_receiver_de"   "sender_receiver_info" "lr_condition_de"
+
+info_tables$sender_receiver_de %>% head()
+info_tables$lr_condition_de %>% head()
+
+prior_table <- generate_prioritization_tables(info_tables$sender_receiver_info,
+                                              info_tables$sender_receiver_de,
+                                              ligand_activities,
+                                              info_tables$lr_condition_de,
+                                              scenario = "case_control")
+
+prior_table %>% head
+
+prior_table %>% select(c('sender', 'receiver', 'ligand', 'receptor', 'scaled_p_val_adapted_ligand', 'scaled_p_val_adapted_receptor', 'scaled_avg_exprs_ligand', 'scaled_avg_exprs_receptor', 'scaled_p_val_adapted_ligand_group', 'scaled_p_val_adapted_receptor_group', 'scaled_activity'))
+
+# Only calculate DE for Sialidase condition, with genes that are in the ligand-receptor network
+DE_table <- FindAllMarkers(subset(seuratObj),
+                           min.pct = 0, logfc.threshold = 0, return.thresh = 1,
+                           features = unique(unlist(lr_network_filtered))) 
+
+# Average expression information - only for Sialidase condition
+expression_info <- get_exprs_avg(seuratObj, "predicted.celltype.l1", condition_colname = "Condition1", condition_oi = condition_oi,
+                                 features = unique(unlist(lr_network_filtered)))
+
+# Calculate condition specificity - only for datasets with two conditions!
+condition_markers <- FindMarkers(object = seuratObj, ident.1 = condition_oi, ident.2 = condition_reference,
+                                 group.by = "Condition1", min.pct = 0, logfc.threshold = 0,
+                                 features = unique(unlist(lr_network_filtered))) %>% rownames_to_column("gene")
+
+# Combine DE of senders and receivers -> used for prioritization
+processed_DE_table <- process_table_to_ic(DE_table, table_type = "celltype_DE", lr_network_filtered,
+                                          senders_oi = sender_celltypes, receivers_oi = receiver)
+
+processed_expr_table <- process_table_to_ic(expression_info, table_type = "expression", lr_network_filtered)
+
+processed_condition_markers <- process_table_to_ic(condition_markers, table_type = "group_DE", lr_network_filtered)
+
+
+
+
+
+
+
+prioritizing_weights = c("de_ligand" = 1,
+                         "de_receptor" = 1,
+                         "activity_scaled" = 1,
+                         "exprs_ligand" = 1,
+                         "exprs_receptor" = 1,
+                         "ligand_condition_specificity" = 1,
+                         "receptor_condition_specificity" = 1)
+
+prior_table <- generate_prioritization_tables(processed_expr_table,
+                                              processed_DE_table,
+                                              ligand_activities,
+                                              processed_condition_markers,
+                                              prioritizing_weights)
+
+prior_table %>% head
+
+
+
+nichenet_outputs <- lapply(c("B", "NK",  "CD4 T", "CD8 T","Mono"), function(receiver_ct){
+    output <- nichenet_seuratobj_aggregate(receiver = receiver_ct,
+                                           seurat_obj = seuratObj,
+                                           condition_colname = "Condition1",
+                                           condition_oi = condition_oi,
+                                           condition_reference = condition_reference,
+                                           sender = sender_celltypes,
+                                           ligand_target_matrix = ligand_target_matrix,
+                                           lr_network = lr_network,
+                                           weighted_networks = weighted_networks,
+                                           expression_pct = 0.05)
+    
+    # Add receiver cell type in ligand activity table
+    output$ligand_activities$receiver <- receiver_ct 
+    return(output)
+})
+
+
+
+
+# Calculate prioritization criteria for each receiver cell type
+info_tables <- lapply(nichenet_outputs, function(output) {
+    lr_network_filtered <-  lr_network %>% select(from, to) %>% 
+        filter(from %in% output$ligand_activities$test_ligand & 
+                   to %in% output$background_expressed_genes) 
+    
+    generate_info_tables(seuratObj, 
+                         celltype_colname = "predicted.celltype.l1", 
+                         senders_oi = sender_celltypes, 
+                         receivers_oi = unique(output$ligand_activities$receiver), 
+                         lr_network_filtered = lr_network_filtered, 
+                         condition_colname = "Condition1", 
+                         condition_oi = condition_oi, 
+                         condition_reference = condition_reference, 
+                         scenario = "case_control") 
+})
+
+
+# bind rows of each element of info_tables using pmap
+info_tables_combined <- purrr::pmap(info_tables, bind_rows)
+ligand_activities_combined <- purrr::map_dfr(nichenet_outputs, "ligand_activities")
+
+prior_table_combined <- generate_prioritization_tables(
+    sender_receiver_info = info_tables_combined$sender_receiver_info %>% distinct,
+    sender_receiver_de = info_tables_combined$sender_receiver_de,
+    ligand_activities = ligand_activities_combined,
+    lr_condition_de = info_tables_combined$lr_condition_de %>% distinct,
+    scenario = "case_control")
+
+head(prior_table_combined)
+
+
+
+# bind rows of each element of info_tables using pmap
+info_tables_combined <- purrr::pmap(info_tables, bind_rows)
+ligand_activities_combined <- purrr::map_dfr(nichenet_outputs, "ligand_activities")
+
+prior_table_combined <- generate_prioritization_tables(
+    sender_receiver_info = info_tables_combined$sender_receiver_info %>% distinct,
+    sender_receiver_de = info_tables_combined$sender_receiver_de,
+    ligand_activities = ligand_activities_combined,
+    lr_condition_de = info_tables_combined$lr_condition_de %>% distinct,
+    scenario = "case_control")
+
+head(prior_table_combined)
+
+
+
+
+
+
+
+
+# Get top n ligand-receptor pairs
+prior_table_oi <- prior_table_combined %>% slice_max(prioritization_score, n = 100)
+
+prior_table_oi <- prior_table_oi %>% distinct(sender, receiver, ligand, receptor, .keep_all = TRUE)
+prior_table_oi <- prior_table_oi %>%
+    distinct(ligand, receptor, .keep_all = TRUE)
+
+# Define colors for senders and receivers
+senders_receivers <- prior_table_oi %>% select(sender, receiver) %>% unlist %>% unique %>% sort
+celltype_colors <- RColorBrewer::brewer.pal(length(senders_receivers), name = 'Set3') %>%
+    magrittr::set_names(senders_receivers)
+
+library(circlize)
+
+
+
+circos.par(
+    track.height = 0.07,
+    gap.degree   = 4,
+    points.overflow.warning = FALSE,
+    track.margin = c(0.01, 0.01),
+    cell.padding = c(0, 0, 0, 0)
+)
+
+# Reduce label size:
+# circos_track(...) inside make_circos_lr will inherit this default size
+circos.par("track.margin" = c(0.01, 0.01))
+par(family = "sans")       # uses Helvetica/Arial automatically
+par(cex = 0.55)
+
+# Now re-run your plot
+circos_plot <- make_circos_lr(
+    prior_table_oi,
+    colors_sender   = celltype_colors,
+    colors_receiver = celltype_colors
+)
+circos_plot
+
+
+
+
+
+
+#1.check cells already subset and LR networks are there
+# 2. Define the gene set of interest
+condition_oi <-  "TCR(24hr)+S7/9-Block"
+condition_reference <- "TCR(24hr)+IgG-Control"
+
+seurat_obj_receiver <- subset(seuratObj, idents = receiver)
+Idents(seurat_obj_receiver)<-"Condition1"
+DE_table_receiver <-  FindMarkers(object = seurat_obj_receiver,
+                                  ident.1 = condition_oi, ident.2 = condition_reference,
+                                  group.by = "Condition1", 
+                                  min.pct = 0.05) %>% rownames_to_column("gene")
+
+geneset_oi <- DE_table_receiver %>% filter(p_val_adj <= 0.05 & abs(avg_log2FC) >= 0.25) %>% pull(gene)
+geneset_oi <- geneset_oi %>% .[. %in% rownames(ligand_target_matrix)]
+
+# 3. Define background genes
+background_expressed_genes <- expressed_genes_receiver %>% .[. %in% rownames(ligand_target_matrix)]
+
+# 4. Perform NicheNet ligand activity analysis
+ligand_activities <- predict_ligand_activities(geneset = geneset_oi,
+                                               background_expressed_genes = background_expressed_genes,
+                                               ligand_target_matrix = ligand_target_matrix,
+                                               potential_ligands = potential_ligands)
+
+ligand_activities <- ligand_activities %>%
+    arrange(-aupr_corrected) %>%
+    mutate(rank = rank(-aupr_corrected))
+
+
+
+
+lr_network_filtered <-  lr_network %>% filter(from %in% expressed_ligands & to %in% expressed_receptors)
+
+info_tables <- generate_info_tables(seuratObj,
+                                    celltype_colname = "predicted.celltype.l1",
+                                    senders_oi = sender_celltypes,
+                                    receivers_oi = receiver,
+                                    lr_network = lr_network_filtered,
+                                    condition_colname = "Condition1",
+                                    condition_oi = condition_oi,
+                                    condition_reference = condition_reference,
+                                    scenario = "case_control")
+
+names(info_tables)
+## [1] "sender_receiver_de"   "sender_receiver_info" "lr_condition_de"
+
+info_tables$sender_receiver_de %>% head()
+info_tables$lr_condition_de %>% head()
+
+prior_table <- generate_prioritization_tables(info_tables$sender_receiver_info,
+                                              info_tables$sender_receiver_de,
+                                              ligand_activities,
+                                              info_tables$lr_condition_de,
+                                              scenario = "case_control")
+
+prior_table %>% head
+
+prior_table %>% select(c('sender', 'receiver', 'ligand', 'receptor', 'scaled_p_val_adapted_ligand', 'scaled_p_val_adapted_receptor', 'scaled_avg_exprs_ligand', 'scaled_avg_exprs_receptor', 'scaled_p_val_adapted_ligand_group', 'scaled_p_val_adapted_receptor_group', 'scaled_activity'))
+
+# Only calculate DE for Sialidase condition, with genes that are in the ligand-receptor network
+DE_table <- FindAllMarkers(subset(seuratObj),
+                           min.pct = 0, logfc.threshold = 0, return.thresh = 1,
+                           features = unique(unlist(lr_network_filtered))) 
+
+# Average expression information - only for Sialidase condition
+expression_info <- get_exprs_avg(seuratObj, "predicted.celltype.l1", condition_colname = "Condition1", condition_oi = condition_oi,
+                                 features = unique(unlist(lr_network_filtered)))
+
+# Calculate condition specificity - only for datasets with two conditions!
+condition_markers <- FindMarkers(object = seuratObj, ident.1 = condition_oi, ident.2 = condition_reference,
+                                 group.by = "Condition1", min.pct = 0, logfc.threshold = 0,
+                                 features = unique(unlist(lr_network_filtered))) %>% rownames_to_column("gene")
+
+# Combine DE of senders and receivers -> used for prioritization
+processed_DE_table <- process_table_to_ic(DE_table, table_type = "celltype_DE", lr_network_filtered,
+                                          senders_oi = sender_celltypes, receivers_oi = receiver)
+
+processed_expr_table <- process_table_to_ic(expression_info, table_type = "expression", lr_network_filtered)
+
+processed_condition_markers <- process_table_to_ic(condition_markers, table_type = "group_DE", lr_network_filtered)
+
+
+
+
+
+
+
+prioritizing_weights = c("de_ligand" = 1,
+                         "de_receptor" = 1,
+                         "activity_scaled" = 1,
+                         "exprs_ligand" = 1,
+                         "exprs_receptor" = 1,
+                         "ligand_condition_specificity" = 1,
+                         "receptor_condition_specificity" = 1)
+
+prior_table <- generate_prioritization_tables(processed_expr_table,
+                                              processed_DE_table,
+                                              ligand_activities,
+                                              processed_condition_markers,
+                                              prioritizing_weights)
+
+prior_table %>% head
+
+
+
+nichenet_outputs <- lapply(c("B", "NK",  "CD4 T", "CD8 T","Mono"), function(receiver_ct){
+    output <- nichenet_seuratobj_aggregate(receiver = receiver_ct,
+                                           seurat_obj = seuratObj,
+                                           condition_colname = "Condition1",
+                                           condition_oi = condition_oi,
+                                           condition_reference = condition_reference,
+                                           sender = sender_celltypes,
+                                           ligand_target_matrix = ligand_target_matrix,
+                                           lr_network = lr_network,
+                                           weighted_networks = weighted_networks,
+                                           expression_pct = 0.05)
+    
+    # Add receiver cell type in ligand activity table
+    output$ligand_activities$receiver <- receiver_ct 
+    return(output)
+})
+
+
+
+
+# Calculate prioritization criteria for each receiver cell type
+info_tables <- lapply(nichenet_outputs, function(output) {
+    lr_network_filtered <-  lr_network %>% select(from, to) %>% 
+        filter(from %in% output$ligand_activities$test_ligand & 
+                   to %in% output$background_expressed_genes) 
+    
+    generate_info_tables(seuratObj, 
+                         celltype_colname = "predicted.celltype.l1", 
+                         senders_oi = sender_celltypes, 
+                         receivers_oi = unique(output$ligand_activities$receiver), 
+                         lr_network_filtered = lr_network_filtered, 
+                         condition_colname = "Condition1", 
+                         condition_oi = condition_oi, 
+                         condition_reference = condition_reference, 
+                         scenario = "case_control") 
+})
+
+
+# bind rows of each element of info_tables using pmap
+info_tables_combined <- purrr::pmap(info_tables, bind_rows)
+ligand_activities_combined <- purrr::map_dfr(nichenet_outputs, "ligand_activities")
+
+prior_table_combined <- generate_prioritization_tables(
+    sender_receiver_info = info_tables_combined$sender_receiver_info %>% distinct,
+    sender_receiver_de = info_tables_combined$sender_receiver_de,
+    ligand_activities = ligand_activities_combined,
+    lr_condition_de = info_tables_combined$lr_condition_de %>% distinct,
+    scenario = "case_control")
+
+head(prior_table_combined)
+
+
+
+# bind rows of each element of info_tables using pmap
+info_tables_combined <- purrr::pmap(info_tables, bind_rows)
+ligand_activities_combined <- purrr::map_dfr(nichenet_outputs, "ligand_activities")
+
+prior_table_combined <- generate_prioritization_tables(
+    sender_receiver_info = info_tables_combined$sender_receiver_info %>% distinct,
+    sender_receiver_de = info_tables_combined$sender_receiver_de,
+    ligand_activities = ligand_activities_combined,
+    lr_condition_de = info_tables_combined$lr_condition_de %>% distinct,
+    scenario = "case_control")
+
+head(prior_table_combined)
+
+
+
+
+
+
+
+
+# Get top n ligand-receptor pairs
+prior_table_oi <- prior_table_combined %>% slice_max(prioritization_score, n = 100)
+
+prior_table_oi <- prior_table_oi %>% distinct(sender, receiver, ligand, receptor, .keep_all = TRUE)
+prior_table_oi <- prior_table_oi %>%
+    distinct(ligand, receptor, .keep_all = TRUE)
+
+# Define colors for senders and receivers
+senders_receivers <- prior_table_oi %>% select(sender, receiver) %>% unlist %>% unique %>% sort
+celltype_colors <- RColorBrewer::brewer.pal(length(senders_receivers), name = 'Set3') %>%
+    magrittr::set_names(senders_receivers)
+
+library(circlize)
+
+
+
+circos.par(
+    track.height = 0.07,
+    gap.degree   = 4,
+    points.overflow.warning = FALSE,
+    track.margin = c(0.01, 0.01),
+    cell.padding = c(0, 0, 0, 0)
+)
+
+# Reduce label size:
+# circos_track(...) inside make_circos_lr will inherit this default size
+circos.par("track.margin" = c(0.01, 0.01))
+par(family = "sans")       # uses Helvetica/Arial automatically
+par(cex = 0.55)
+
+# Now re-run your plot
+circos_plot <- make_circos_lr(
+    prior_table_oi,
+    colors_sender   = celltype_colors,
+    colors_receiver = celltype_colors
+)
+circos_plot
+```
+
+
+
+
+
+
+
+```{r}
+#Fig 3H
+pbmc<-pbmcx
+Idents(pbmc)<-"Condition1"
+pbmc<-subset(pbmc, idents = c("WT","TCR(24hr)+S7/9-Block","TCR(24hr)+IgG-Control"))
+# ----------------------------
+# 0. Gene programs (figure order)
+# ----------------------------
+nk_programs <- list(
+    "i"    = c("SIGLEC7", "SIGLEC9"),                                               # Siglec checkpoint
+    "ii"   = c("KLRK1", "NCR1", "NCR3", "KLRF1", "CD244", "FCGR3A", "CD226"),       # Activating receptors
+    "iii"  = c("TYROBP", "HCST", "FCER1G", "SYK", "VAV1", "LCP2"),                  # ITAM adaptors
+    "iv"   = c("KLRC1", "KLRD1", "KLRB1", "HAVCR2", "TIGIT", "CD96", "LAG3"),       # Inhibitory receptors
+    "v"    = c("PRF1", "GZMB", "GZMA", "GZMH", "GNLY", "NKG7", "TNFSF10", "FASLG"), # Cytotoxic effectors
+    "vi"   = c("IFNG", "TNF", "CSF2", "CCL3", "CCL4", "CCL5", "XCL1"),              # Effector cytokines
+    "vii"  = c("IFNGR1", "IFNGR2", "STAT1", "IRF1"),                                # IFN-gamma response
+    "viii" = c("STAT5A", "STAT5B", "IL2RB", "IL15RA", "BCL2", "MYC"),               # IL2/IL15-STAT5
+    "ix"   = c("NFKB1", "RELA", "NFKBIA", "TNFAIP3", "JUN", "FOS", "JUNB"),         # NFkB / AP-1
+    "x"    = c("TGFB1", "TGFBR2", "SMAD3", "SMAD7", "ADORA2A"),                     # Suppressed (TGFb)
+    "xi"   = c("ITGAL", "ITGB2", "ITGAM", "ICAM1", "SELPLG"),                       # Adhesion / integrins
+    "xii"  = c("TBX21", "EOMES", "PRDM1", "ZEB2")                                   # NK transcription factors
+)
+nk_genes <- unlist(nk_programs, use.names = FALSE)
+
+# ----------------------------
+# 1. Subset NK cells
+# ----------------------------
+nk <- subset(pbmc, subset = predicted.celltype.l1 == "NK")
+DefaultAssay(nk) <- "RNA"
+
+# ----------------------------
+# 2. Filter genes present in RNA assay
+# ----------------------------
+nk_genes <- nk_genes[nk_genes %in% rownames(nk[["RNA"]])]
+message(length(nk_genes), " NK genes retained")
+
+# ----------------------------
+# 3. Normalize + extract
+# ----------------------------
+nk <- NormalizeData(nk)
+expr_mat <- GetAssayData(nk, slot = "data")[nk_genes, ]
+
+meta <- nk@meta.data
+groups <- levels(factor(nk$Condition1))   # WT, LPS(4hr), LPS(4hr)+S7/9-Block
+
+# ----------------------------
+# 4. Average per condition
+# ----------------------------
+avg_expr <- sapply(groups, function(g)
+    Matrix::rowMeans(expr_mat[, meta$Condition1 == g, drop = FALSE])
+)
+
+# ----------------------------
+# 5. Scale (z-score)
+# ----------------------------
+avg_scaled <- t(scale(t(avg_expr)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+# ----------------------------
+# 6. Heatmap
+# ----------------------------
+pheatmap(
+    t(avg_scaled),
+    cluster_rows = FALSE,
+    cluster_cols = FALSE,
+    color = colorRampPalette(c("royalblue4","white","firebrick3"))(200),
+    main = "NK cells — WT vs LPS vs LPS Block\n(GSEA + NicheNet derived programs)",
+    fontsize_col = 7,
+    fontsize_row = 9,
+    angle_col = 45,
+    border_color = "black",
+    cellwidth = 9,
+    cellheight = 9,
+    annotation_col = NULL,
+    annotation_row = NULL,
+    annotation_legend = FALSE
+)
+
+
+
+
+
+pbmc<-pbmcx
+Idents(pbmc)<-"Condition1"
+pbmc<-subset(pbmc, idents = c("WT","LPS(4hr)+S7/9-Block","LPS(4hr)+IgG-Control"))
+# ----------------------------
+# 0. Gene programs (figure order)
+# ----------------------------
+nk_programs <- list(
+    "i"    = c("SIGLEC7", "SIGLEC9"),                                               # Siglec checkpoint
+    "ii"   = c("KLRK1", "NCR1", "NCR3", "KLRF1", "CD244", "FCGR3A", "CD226"),       # Activating receptors
+    "iii"  = c("TYROBP", "HCST", "FCER1G", "SYK", "VAV1", "LCP2"),                  # ITAM adaptors
+    "iv"   = c("KLRC1", "KLRD1", "KLRB1", "HAVCR2", "TIGIT", "CD96", "LAG3"),       # Inhibitory receptors
+    "v"    = c("PRF1", "GZMB", "GZMA", "GZMH", "GNLY", "NKG7", "TNFSF10", "FASLG"), # Cytotoxic effectors
+    "vi"   = c("IFNG", "TNF", "CSF2", "CCL3", "CCL4", "CCL5", "XCL1"),              # Effector cytokines
+    "vii"  = c("IFNGR1", "IFNGR2", "STAT1", "IRF1"),                                # IFN-gamma response
+    "viii" = c("STAT5A", "STAT5B", "IL2RB", "IL15RA", "BCL2", "MYC"),               # IL2/IL15-STAT5
+    "ix"   = c("NFKB1", "RELA", "NFKBIA", "TNFAIP3", "JUN", "FOS", "JUNB"),         # NFkB / AP-1
+    "x"    = c("TGFB1", "TGFBR2", "SMAD3", "SMAD7", "ADORA2A"),                     # Suppressed (TGFb)
+    "xi"   = c("ITGAL", "ITGB2", "ITGAM", "ICAM1", "SELPLG"),                       # Adhesion / integrins
+    "xii"  = c("TBX21", "EOMES", "PRDM1", "ZEB2")                                   # NK transcription factors
+)
+nk_genes <- unlist(nk_programs, use.names = FALSE)
+
+# ----------------------------
+# 1. Subset NK cells
+# ----------------------------
+nk <- subset(pbmc, subset = predicted.celltype.l1 == "NK")
+DefaultAssay(nk) <- "RNA"
+
+# ----------------------------
+# 2. Filter genes present in RNA assay
+# ----------------------------
+nk_genes <- nk_genes[nk_genes %in% rownames(nk[["RNA"]])]
+message(length(nk_genes), " NK genes retained")
+
+# ----------------------------
+# 3. Normalize + extract
+# ----------------------------
+nk <- NormalizeData(nk)
+expr_mat <- GetAssayData(nk, slot = "data")[nk_genes, ]
+
+meta <- nk@meta.data
+groups <- levels(factor(nk$Condition1))   # WT, LPS(4hr), LPS(4hr)+S7/9-Block
+
+# ----------------------------
+# 4. Average per condition
+# ----------------------------
+avg_expr <- sapply(groups, function(g)
+    Matrix::rowMeans(expr_mat[, meta$Condition1 == g, drop = FALSE])
+)
+
+# ----------------------------
+# 5. Scale (z-score)
+# ----------------------------
+avg_scaled <- t(scale(t(avg_expr)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+# ----------------------------
+# 6. Heatmap
+# ----------------------------
+pheatmap(
+    t(avg_scaled),
+    cluster_rows = FALSE,
+    cluster_cols = FALSE,
+    color = colorRampPalette(c("royalblue4","white","firebrick3"))(200),
+    main = "NK cells — WT vs LPS vs LPS Block\n(GSEA + NicheNet derived programs)",
+    fontsize_col = 7,
+    fontsize_row = 9,
+    angle_col = 45,
+    border_color = "black",
+    cellwidth = 9,
+    cellheight = 9,
+    annotation_col = NULL,
+    annotation_row = NULL,
+    annotation_legend = FALSE
+)
+
+```
+
+
+
+
+
+
+
+```{r}
+#Fig 3I and S4I
+#GSEA on NK cells
+library(Seurat)
+library(dplyr)
+library(fgsea)
+library(msigdbr)
+library(ggplot2)
+library(tibble)
+
+# ---------------------------------------------------------
+# 1. Subset to monocytes only
+# ---------------------------------------------------------
+nk <- subset(pbmc, subset = predicted.celltype.l1 == "NK")
+Idents(nk)<-"Condition1"
+
+# ---------------------------------------------------------
+# 2. Differential expression: LPS Block vs LPS
+# ---------------------------------------------------------
+de_results <- FindMarkers(
+    nk,
+    ident.1 = "LPS(4hr)+S7/9-Block",
+    ident.2 = "LPS(4hr)+IgG-Control",
+    group.by = "Condition1",
+    logfc.threshold = 0.1,
+    min.pct = 0.1
+)
+
+# Filter NA
+de_results <- de_results %>% filter(!is.na(avg_log2FC))
+
+# --- Prepare ranked gene list ---
+ranked_genes <- de_results %>%
+    arrange(desc(avg_log2FC)) %>%
+    select(avg_log2FC)
+
+ranked_gene_list <- ranked_genes$avg_log2FC
+names(ranked_gene_list) <- rownames(ranked_genes)
+
+# ---------------------------------------------------------
+# 3. Split into up- and down-regulated genes & save as CSV
+# ---------------------------------------------------------
+# Define thresholds (adjust as needed)
+logfc_cutoff <- 1
+padj_cutoff  <- 0.05
+
+# Upregulated: positive log2FC and significant
+up_genes <- de_results %>%
+    filter(avg_log2FC > logfc_cutoff, p_val_adj < padj_cutoff) %>%
+    arrange(desc(avg_log2FC)) %>%
+    rownames()
+
+# Downregulated: negative log2FC and significant
+down_genes <- de_results %>%
+    filter(avg_log2FC < -logfc_cutoff, p_val_adj < padj_cutoff) %>%
+    arrange(avg_log2FC) %>%
+    rownames()
+write.csv(
+    data.frame(gene = up_genes),
+    file = "LPS_NK_upregulated_genes.csv",
+    row.names = FALSE
+)
+
+write.csv(
+    data.frame(gene = down_genes),
+    file = "LPS_NK_downregulated_genes.csv",
+    row.names = FALSE
+)
+
+
+
+
+
+#GSEA on NK cells
+library(Seurat)
+library(dplyr)
+library(fgsea)
+library(msigdbr)
+library(ggplot2)
+library(tibble)
+
+# ---------------------------------------------------------
+# 1. Subset to monocytes only
+# ---------------------------------------------------------
+nk <- subset(pbmc, subset = predicted.celltype.l1 == "NK")
+Idents(nk)<-"Condition1"
+
+# ---------------------------------------------------------
+# 2. Differential expression: LPS Block vs LPS
+# ---------------------------------------------------------
+de_results <- FindMarkers(
+    nk,
+    ident.1 = "TCR(24hr)+S7/9-Block",
+    ident.2 = "TCR(24hr)+IgG-Control",
+    group.by = "Condition1",
+    logfc.threshold = 0.1,
+    min.pct = 0.1
+)
+
+# Filter NA
+de_results <- de_results %>% filter(!is.na(avg_log2FC))
+
+# --- Prepare ranked gene list ---
+ranked_genes <- de_results %>%
+    arrange(desc(avg_log2FC)) %>%
+    select(avg_log2FC)
+
+ranked_gene_list <- ranked_genes$avg_log2FC
+names(ranked_gene_list) <- rownames(ranked_genes)
+
+# ---------------------------------------------------------
+# 3. Split into up- and down-regulated genes & save as CSV
+# ---------------------------------------------------------
+# Define thresholds (adjust as needed)
+logfc_cutoff <- 1
+padj_cutoff  <- 0.05
+
+# Upregulated: positive log2FC and significant
+up_genes <- de_results %>%
+    filter(avg_log2FC > logfc_cutoff, p_val_adj < padj_cutoff) %>%
+    arrange(desc(avg_log2FC)) %>%
+    rownames()
+
+# Downregulated: negative log2FC and significant
+down_genes <- de_results %>%
+    filter(avg_log2FC < -logfc_cutoff, p_val_adj < padj_cutoff) %>%
+    arrange(avg_log2FC) %>%
+    rownames()
+write.csv(
+    data.frame(gene = up_genes),
+    file = "TCR_NK_upregulated_genes.csv",
+    row.names = FALSE
+)
+
+write.csv(
+    data.frame(gene = down_genes),
+    file = "TCR_NK_downregulated_genes.csv",
+    row.names = FALSE
+)
+
+#libraries needed
+library(Seurat)
+library(ggplot2)
+library(dplyr)
+library(survminer)
+library(survival)
+upregulated_genes<- read.csv("~/Blocking_expt_genes/TCR_NK_upregulated_genes.csv")
+upregulated_genes<- upregulated_genes$gene
+
+downregulated_genes<- read.csv("~/Blocking_expt_genes/TCR_NK_downregulated_genes.csv")
+downregulated_genes<- downregulated_genes$gene
+
+#{r Set up TCGA-GTEx combination object}
+
+#Following Constantine's code for LIHC
+local.tcga.path <- ""
+# Downloaded from https://xenabrowser.net/datapages/?cohort=GDC%20TCGA%20Liver%20Cancer%20(LIHC)&removeHub=https%3A%2F%2Fxena.treehouse.gi.ucsc.edu%3A443
+lihc.expr.fpkm = read.table("TCGA.LGG.sampleMap_HiSeqV2.gz", header=T, row.names=1) # FPKM
+# gtex.expr (from HPA and GTEx) is in nTPM, but tumor.tissue.df (from TCGA) is in FPKM
+# https://www.biostars.org/p/273370/#273373 describes converting between the two units. 
+lihc.denom.vec <- colSums(lihc.expr.fpkm)
+lihc.denom.mat <- matrix(lihc.denom.vec, nrow=nrow(lihc.expr.fpkm), ncol=length(lihc.denom.vec), byrow=TRUE)
+lihc.expr.tpm <- exp(log(lihc.expr.fpkm) - log(lihc.denom.mat) + log(1e6))
+lihc.pheno = read.table("TCGA.LGG.sampleMap_LGG_clinicalMatrix", header=T, sep="\t")  # Field 45 = days_to_death
+lihc.survival.mat <- read.table("survival_LGG_survival.txt", header = TRUE, sep = "\t")
+lihc.pheno <- inner_join(x = lihc.pheno,
+                         y = lihc.survival.mat,
+                         by = c("sampleID" = "sample")) 
+rownames(lihc.pheno) <- make.names(lihc.pheno$sampleID)
+
+
+
+lihc.obj <- CreateSeuratObject(counts = lihc.expr.tpm,
+                               project = "TCGA LGG Cancer Data",
+                               assay = "RNA",
+                               meta.data = lihc.pheno)
+
+lihc.obj<-subset(lihc.obj, history_of_neoadjuvant_treatment=="No")
+
+
+
+AddModuleScore.Matrix.CT <- function(
+    assay.data, #genes on the rows, samples on the columns, expression values in the entries,
+    features, # named list,
+    mouse.to.human.convert = FALSE,
+    convert.df = NULL,
+    pool = NULL,
+    nbin = 24,
+    ctrl = 100
+){
+  if(is.null(pool)){
+    pool <- rownames(assay.data)
+  }
+  cluster.length <- length(features)
+  set.seed(42)
+  data.avg <- Matrix::rowMeans(x = assay.data[pool, ])
+  data.avg <- data.avg[order(data.avg)]
+  data.cut <- cut_number(x = data.avg + rnorm(n = length(data.avg))/1e30, n = nbin, labels = FALSE, right = FALSE)
+  names(x = data.cut) <- names(x = data.avg)
+  ctrl.use <- vector(mode = "list", length = cluster.length)
+  for (i in 1:cluster.length) {
+    features.use <- features[[i]]
+    if(mouse.to.human.convert & !is.null(convert.df)){
+      features.use <- convert.df %>% dplyr::filter(MGI.symbol %in% features.use) %>% pull(HGNC.symbol)
+    }
+    features.use <- features.use[features.use %in% rownames(assay.data)]
+    if(length(features.use) != length(features[[i]])){
+      lost.features <- features.use[!features.use %in% rownames(assay.data)] %>% paste(., collapse = ", ")
+      print(paste0("The following features were not found in the provided data matrix: ", lost.features))
+    }
+    features[[i]] <- features.use
+    for (j in 1:length(x = features.use)) {
+      ctrl.use[[i]] <- c(
+        ctrl.use[[i]],
+        names(x = sample(
+          x = data.cut[which(x = data.cut == data.cut[features.use[j]])],
+          size = ctrl,
+          replace = FALSE
+        ))
+      )
+    }
+  }
+  ctrl.use <- lapply(X = ctrl.use, FUN = unique)
+  ctrl.scores <- matrix(
+    data = numeric(length = 1L),
+    nrow = length(x = ctrl.use),
+    ncol = ncol(x = assay.data)
+  )
+  for (i in 1:length(ctrl.use)) {
+    features.use <- ctrl.use[[i]]
+    ctrl.scores[i, ] <- Matrix::colMeans(x = assay.data[features.use, ])
+  }
+  features.scores <- matrix(
+    data = numeric(length = 1L),
+    nrow = cluster.length,
+    ncol = ncol(x = assay.data)
+  )
+  for (i in 1:cluster.length) {
+    features.use <- features[[i]]
+    data.use <- assay.data[features.use, , drop = FALSE]
+    features.scores[i, ] <- Matrix::colMeans(x = data.use)
+  }
+  features.scores.use <- (features.scores - ctrl.scores) %>% t() %>% data.frame()
+  rownames(x = features.scores.use) <- colnames(assay.data)
+  colnames(x = features.scores.use) <- names(features)
+  return(features.scores.use)
+}
+TCGA.survival.combo.fcn <- function(
+    mouse_gene_set1,        # first mouse gene set
+    mouse_gene_set2,        # second mouse gene set
+    gene_set_name,          # label for the score difference
+    mouse.human.conversion.df,
+    colors.in = c("#AD2524", "#125175"),
+    expr,                   # expression matrix: genes (rows) x samples (columns)
+    method = "survcut",     # "survcut" for optimal cutpoint; "quantile" for fixed quantile split
+    test.in = "survdiff",
+    create.plot = FALSE,
+    chosen.quantile = 0.5,
+    survival.mat            # data frame containing survival info; must have "sample", "OS.time", and "OS"
+){
+  # Convert mouse gene sets to human symbols for gene set 1 and gene set 2
+  gene_set1 <- mouse.human.conversion.df %>%
+    dplyr::filter(MGI.symbol %in% mouse_gene_set1) %>%
+    dplyr::pull(HGNC.symbol) %>% unique()
+  
+  gene_set2 <- mouse.human.conversion.df %>%
+    dplyr::filter(MGI.symbol %in% mouse_gene_set2) %>%
+    dplyr::pull(HGNC.symbol) %>% unique()
+  
+  # Match genes to the expression matrix for gene set 1 and gene set 2
+  match_set_expr1 <- match(gene_set1, rownames(expr))
+  match_set_expr1_filt <- match_set_expr1[!is.na(match_set_expr1)]
+  
+  match_set_expr2 <- match(gene_set2, rownames(expr))
+  match_set_expr2_filt <- match_set_expr2[!is.na(match_set_expr2)]
+  
+  # Calculate module score for gene set 1
+  if(length(gene_set1) > 1){
+    modules.df1 <- AddModuleScore.Matrix.CT(
+      assay.data = expr,
+      features = list(gene_set1)
+    )
+    expr_set_z1 <- modules.df1[[1]]
+  } else{
+    expr_set1 <- apply(expr, 2, function(x) mean(x[match_set_expr1_filt]))
+    expr_set_z1 <- (expr_set1 - mean(expr_set1)) / sd(expr_set1)
+  }
+  
+  # Calculate module score for gene set 2
+  if(length(gene_set2) > 1){
+    modules.df2 <- AddModuleScore.Matrix.CT(
+      assay.data = expr,
+      features = list(gene_set2)
+    )
+    expr_set_z2 <- modules.df2[[1]]
+  } else{
+    expr_set2 <- apply(expr, 2, function(x) mean(x[match_set_expr2_filt]))
+    expr_set_z2 <- (expr_set2 - mean(expr_set2)) / sd(expr_set2)
+  }
+  
+  # Compute the difference: module score 1 minus module score 2
+  expr_set_diff <- expr_set_z1 - expr_set_z2
+  
+  # Create a data frame with patient IDs and the difference score.
+  expr_set_diff_df <- data.frame(patient.ID = colnames(expr),
+                                 module = gene_set_name,
+                                 expr_set_diff = expr_set_diff) %>%
+    dplyr::mutate(patient.ID = gsub(pattern = "\\.", replacement = "-", x = patient.ID))
+  
+  # Merge with the survival matrix
+  assemble.df <- inner_join(x = expr_set_diff_df,
+                            y = survival.mat,
+                            by = c("patient.ID" = "sample"))
+  
+  # Stratify patients based on the difference score
+  if(method == "survcut"){
+    cutpoint.ii <- surv_cutpoint(
+      data = assemble.df,
+      time = "OS.time",
+      event = "OS",
+      variables = c("expr_set_diff"),
+      minprop = 0.1,
+      progressbar = TRUE
+    )
+    res.cat <- surv_categorize(cutpoint.ii)
+  } else if(method == "quantile"){
+    assemble.high.df <- assemble.df %>%
+      dplyr::slice_max(expr_set_diff, prop = chosen.quantile)
+    assemble.low.df <- assemble.df %>%
+      dplyr::slice_min(expr_set_diff, prop = chosen.quantile)
+    res.cat <- rbind(
+      assemble.high.df %>% dplyr::select(OS.time, OS) %>% dplyr::mutate(expr_set_diff = "high"),
+      assemble.low.df %>% dplyr::select(OS.time, OS) %>% dplyr::mutate(expr_set_diff = "low")
+    )
+  }
+  
+  # Perform survival analysis
+  fit <- survfit(Surv(OS.time, OS) ~ expr_set_diff, data = res.cat)
+  median.fit <- surv_median(fit)
+  pval.fit <- surv_pvalue(fit, data = res.cat, method = test.in)
+  
+  # Optionally, generate a Kaplan-Meier plot
+  if(create.plot){
+    p1 <- ggsurvplot(fit, data = res.cat, risk.table = TRUE,
+                     palette = colors.in,
+                     conf.int = FALSE,
+                     pval = pval.fit$pval.txt,
+                     surv.median.line = "hv")[["plot"]] +
+      scale_color_manual(labels = c(paste0("High ", gene_set_name, " Diff"), 
+                                    paste0("Low ", gene_set_name, " Diff")), values = colors.in) +
+      scale_fill_manual(labels = c(paste0("High ", gene_set_name, " Diff"), 
+                                   paste0("Low ", gene_set_name, " Diff")), values = colors.in) +
+      ggtitle(paste0("TCGA DLBCL Patient Survival:\nStratified by ", gene_set_name, " Score Difference (Gene Set1 - Gene Set2)"),
+              subtitle = paste0("(N = ", ncol(expr), " Patients)")) +
+      xlab("Time (days)") +
+      theme(plot.title = element_text(hjust = 0.5),
+            legend.position = "bottom", 
+            legend.box = "vertical", 
+            legend.direction = "vertical",
+            plot.subtitle = element_text(hjust = 0.5))
+  } else{
+    p1 <- NULL
+  }
+  
+  output.list <- list(
+    "plot" = p1,
+    "median" = median.fit,
+    "pval" = pval.fit
+  )
+  return(output.list)
+}
+
+
+
+library(dplyr)
+library(survival)
+library(survminer)
+
+TCGA.survival.combo.fcn <- function(
+    gene_set1,                # character vector of human gene symbols for set 1
+    gene_set2,                # character vector of human gene symbols for set 2
+    gene_set_name,            # label for the score difference
+    expr,                     # expression matrix: genes (rows) x samples (columns)
+    survival.mat,             # data.frame with columns "sample", "OS.time", "OS"
+    colors.in       = c("#AD2524", "#125175"),
+    method          = c("survcut", "quantile"),
+    test.in         = "survdiff",
+    create.plot     = FALSE,
+    chosen.quantile = 0.3
+){
+  method <- match.arg(method)
+  
+  # helper to compute z-score module for a gene set
+  score_z <- function(genes){
+    idx <- match(genes, rownames(expr))
+    idx <- idx[!is.na(idx)]
+    if(length(idx) > 1){
+      ms <- AddModuleScore.Matrix.CT(assay.data = expr, features = list(genes))
+      z  <- ms[[1]]
+    } else {
+      vals <- colMeans(expr[idx, , drop = FALSE])
+      z    <- (vals - mean(vals)) / sd(vals)
+    }
+    z
+  }
+  
+  # compute difference of module scores
+  z1 <- score_z(gene_set1)
+  z2 <- score_z(gene_set2)
+  df <- tibble(
+    patient.ID = colnames(expr) %>% gsub("\\.", "-", .),
+    expr_diff  = z1 - z2
+  ) %>%
+    inner_join(survival.mat, by = c("patient.ID" = "sample"))
+  
+  # stratify into high vs. low
+  if(method == "survcut"){
+    cutp <- surv_cutpoint(df, time = "OS.time", event = "OS",
+                          variables = "expr_diff", minprop = 0.1)
+    df2 <- surv_categorize(cutp) %>% rename(expr_group = expr_diff)
+  } else {
+    thr <- quantile(df$expr_diff, probs = chosen.quantile, na.rm = TRUE)
+    df2 <- df %>%
+      mutate(expr_group = factor(
+        if_else(expr_diff >= thr, "high", "low"),
+        levels = c("high","low")
+      ))
+  }
+  
+  # run survival analysis
+  fit      <- survfit(Surv(OS.time, OS) ~ expr_group, data = df2)
+  med_tab  <- surv_median(fit)
+  pval_tab <- surv_pvalue(fit, data = df2, method = test.in)
+  
+  # optional KM plot
+  plt <- NULL
+  if(create.plot){
+    plt <- ggsurvplot(fit, data = df2, risk.table = TRUE,
+                      palette = colors.in, pval = pval_tab$pval.txt,
+                      surv.median.line = "hv")$plot +
+      scale_color_manual(
+        values = colors.in,
+        labels = c(paste0("High ", gene_set_name),
+                   paste0("Low  ", gene_set_name))
+      ) +
+      labs(
+        title    = paste0("Survival by ", gene_set_name, " Δ"),
+        subtitle = paste0("(N = ", nrow(df2), " samples)")
+      ) +
+      theme(
+        plot.title    = element_text(hjust = 0.5),
+        plot.subtitle = element_text(hjust = 0.5),
+        legend.position = "bottom"
+      )
+  }
+  
+  list(plot = plt, median = med_tab, pval = pval_tab)
+}
+
+
+result <- TCGA.survival.combo.fcn(
+  gene_set1     = upregulated_genes,
+  gene_set2     = downregulated_genes,
+  gene_set_name = "UpMinusDownTCR",
+  expr          = lihc.obj@assays$RNA@counts,
+  survival.mat  = lihc.survival.mat,
+  method        = "quantile",
+  chosen.quantile = 0.3,
+  create.plot   = TRUE
+)
+
+result
+
+upregulated_genes<- read.csv("~/Blocking_expt_genes/LPS_NK_upregulated_genes.csv")
+upregulated_genes<- upregulated_genes$gene
+
+downregulated_genes<- read.csv("~/Blocking_expt_genes/LPS_NK_downregulated_genes.csv")
+downregulated_genes<- downregulated_genes$gene
+
+
+result <- TCGA.survival.combo.fcn(
+  gene_set1     = upregulated_genes,
+  gene_set2     = downregulated_genes,
+  gene_set_name = "UpMinusDownLPS",
+  expr          = lihc.obj@assays$RNA@counts,
+  survival.mat  = lihc.survival.mat,
+  method        = "quantile",
+  chosen.quantile = 0.3,
+  create.plot   = TRUE
+)
+
+result
+
+
+
+
+
+#Following Constantine's code for SKCM
+local.tcga.path <- ""
+# Downloaded from https://xenabrowser.net/datapages/?cohort=GDC%20TCGA%20Liver%20Cancer%20(LIHC)&removeHub=https%3A%2F%2Fxena.treehouse.gi.ucsc.edu%3A443
+lihc.expr.fpkm = read.table("TCGA.SKCM.sampleMap_HiSeqV2.gz", header=T, row.names=1) # FPKM
+# gtex.expr (from HPA and GTEx) is in nTPM, but tumor.tissue.df (from TCGA) is in FPKM
+# https://www.biostars.org/p/273370/#273373 describes converting between the two units. 
+lihc.denom.vec <- colSums(lihc.expr.fpkm)
+lihc.denom.mat <- matrix(lihc.denom.vec, nrow=nrow(lihc.expr.fpkm), ncol=length(lihc.denom.vec), byrow=TRUE)
+lihc.expr.tpm <- exp(log(lihc.expr.fpkm) - log(lihc.denom.mat) + log(1e6))
+lihc.pheno = read.table("TCGA.SKCM.sampleMap_SKCM_clinicalMatrix", header=T, sep="\t")  # Field 45 = days_to_death
+lihc.survival.mat <- read.table("survival_SKCM_survival.txt", header = TRUE, sep = "\t")
+lihc.pheno <- inner_join(x = lihc.pheno,
+                         y = lihc.survival.mat,
+                         by = c("sampleID" = "sample")) 
+rownames(lihc.pheno) <- make.names(lihc.pheno$sampleID)
+
+
+
+lihc.obj <- CreateSeuratObject(counts = lihc.expr.tpm,
+                               project = "TCGA SKCM Cancer Data",
+                               assay = "RNA",
+                               meta.data = lihc.pheno)
+
+lihc.obj<-subset(lihc.obj, history_of_neoadjuvant_treatment=="No")
+
+
+
+upregulated_genes<- read.csv("~/Blocking_expt_genes/TCR_NK_upregulated_genes.csv")
+upregulated_genes<- upregulated_genes$gene
+
+downregulated_genes<- read.csv("~/Blocking_expt_genes/TCR_NK_downregulated_genes.csv")
+downregulated_genes<- downregulated_genes$gene
+
+result <- TCGA.survival.combo.fcn(
+  gene_set1     = upregulated_genes,
+  gene_set2     = downregulated_genes,
+  gene_set_name = "UpMinusDownTCR",
+  expr          = lihc.obj@assays$RNA@counts,
+  survival.mat  = lihc.survival.mat,
+  method        = "quantile",
+  chosen.quantile = 0.3,
+  create.plot   = TRUE
+)
+
+result
+
+upregulated_genes<- read.csv("~/Blocking_expt_genes/LPS_NK_upregulated_genes.csv")
+upregulated_genes<- upregulated_genes$gene
+
+downregulated_genes<- read.csv("~/Blocking_expt_genes/LPS_NK_downregulated_genes.csv")
+downregulated_genes<- downregulated_genes$gene
+
+
+result <- TCGA.survival.combo.fcn(
+  gene_set1     = upregulated_genes,
+  gene_set2     = downregulated_genes,
+  gene_set_name = "UpMinusDownLPS",
+  expr          = lihc.obj@assays$RNA@counts,
+  survival.mat  = lihc.survival.mat,
+  method        = "quantile",
+  chosen.quantile = 0.3,
+  create.plot   = TRUE
+)
+
+result
+```
+
+
+
+
+
+
+
+
+```{r}
+#Fig S4A
+DotPlot(pbmc, features=c("TRAC","CD8A","CD3D","IL7R","TRDC","GZMK","LYZ","S100A9","CTSS", "FCN1","CD74", "HLA-DPA1", "HLA-DPB1","MS4A1","CD79A","BANK1","CSF3R","NKG7", "KLRD1"),cols = "RdBu", group.by = "predicted.celltype.l1")+RotatedAxis()
+```
+
+
+
+```{r}
+#Fig S4B-S4F
+pbmc<-pbmcx
+pbmc<-subset(pbmc, subset=Condition1 %in% c("WT","TCR(24hr)+IgG-Control","TCR(24hr)+S7/9-Block"))
+#Subsetting to CD4 T cells
+CD4T<- subset(pbmc, subset=predicted.celltype.l1 %in% c("CD4 T"))
+#Loading libraries
+library(Seurat)
+library(ggplot2)
+library(ggridges)
+library(rstatix)
+library(dplyr)
+
+lvls    <- c("WT", "TCR(24hr)+IgG-Control", "TCR(24hr)+S7/9-Block")
+feature <- "Siglec7-ligand"
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+# --- geometry for brackets ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+tick   <- xrange * 0.02
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    )
+# --- add vertical brackets ---
+for (i in seq_len(nrow(stat.test))) {
+    s <- stat.test[i, ]
+    
+    p <- p +
+        annotate(
+            "segment",
+            x = s$x_bracket,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y2
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y1
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y2,
+            yend = s$y2
+        ) +
+        annotate(
+            "text",
+            x = s$x_bracket + tick,
+            y = (s$y1 + s$y2) / 2,
+            label = s$p.adj.signif,
+            angle = 90,
+            size = 4
+        )
+}
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+
+
+
+lvls    <- c("WT", "TCR(24hr)+IgG-Control", "TCR(24hr)+S7/9-Block")
+feature <- "Gal8-ligand"
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+# --- geometry for brackets ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+tick   <- xrange * 0.02
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    )
+# --- add vertical brackets ---
+for (i in seq_len(nrow(stat.test))) {
+    s <- stat.test[i, ]
+    
+    p <- p +
+        annotate(
+            "segment",
+            x = s$x_bracket,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y2
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y1
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y2,
+            yend = s$y2
+        ) +
+        annotate(
+            "text",
+            x = s$x_bracket + tick,
+            y = (s$y1 + s$y2) / 2,
+            label = s$p.adj.signif,
+            angle = 90,
+            size = 4
+        )
+}
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+
+
+lvls    <- c("WT", "TCR(24hr)+IgG-Control", "TCR(24hr)+S7/9-Block")
+feature <- "Gal3-ligand" #NB: Gal3 actually is Gal9, its just labelled wrong in the object
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+# --- geometry for brackets ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+tick   <- xrange * 0.02
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    )
+# --- add vertical brackets ---
+for (i in seq_len(nrow(stat.test))) {
+    s <- stat.test[i, ]
+    
+    p <- p +
+        annotate(
+            "segment",
+            x = s$x_bracket,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y2
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y1
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y2,
+            yend = s$y2
+        ) +
+        annotate(
+            "text",
+            x = s$x_bracket + tick,
+            y = (s$y1 + s$y2) / 2,
+            label = s$p.adj.signif,
+            angle = 90,
+            size = 4
+        )
+}
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+
+
+
+
+pbmc<-pbmcx
+pbmc<-subset(pbmc, subset=Condition1 %in% c("WT","LPS(4hr)+IgG-Control","LPS(4hr)+S7/9-Block"))
+#Subsetting to CD4 T cells
+CD4T<- subset(pbmc, subset=predicted.celltype.l1 %in% c("CD4 T"))
+#Loading libraries
+library(Seurat)
+library(ggplot2)
+library(ggridges)
+library(rstatix)
+library(dplyr)
+
+lvls    <- c("WT", "LPS(4hr)+IgG-Control","LPS(4hr)+S7/9-Block")
+feature <- "Siglec7-ligand"
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+# --- geometry for brackets ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+tick   <- xrange * 0.02
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    )
+# --- add vertical brackets ---
+for (i in seq_len(nrow(stat.test))) {
+    s <- stat.test[i, ]
+    
+    p <- p +
+        annotate(
+            "segment",
+            x = s$x_bracket,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y2
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y1
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y2,
+            yend = s$y2
+        ) +
+        annotate(
+            "text",
+            x = s$x_bracket + tick,
+            y = (s$y1 + s$y2) / 2,
+            label = s$p.adj.signif,
+            angle = 90,
+            size = 4
+        )
+}
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+
+feature <- "Gal3-ligand" #NB: Gal3 actually is Gal9, its just labelled wrong in the object
+CD4T$Condition1 <- factor(CD4T$Condition1, levels = lvls)
+# --- pull values and run pairwise Wilcoxon ---
+df <- FetchData(CD4T, vars = c(feature, "Condition1"))
+names(df) <- c("Expression", "Condition1")
+df$Condition1 <- factor(df$Condition1, levels = lvls)
+stat.test <- df %>%
+    wilcox_test(Expression ~ Condition1) %>%
+    adjust_pvalue(method = "BH") %>%
+    add_significance("p.adj") %>%
+    mutate(
+        y1 = match(group1, lvls),
+        y2 = match(group2, lvls)
+    ) %>%
+    arrange(abs(y2 - y1)) %>%
+    mutate(rank = row_number())
+# --- geometry for brackets ---
+xmax   <- max(df$Expression, na.rm = TRUE)
+xrange <- diff(range(df$Expression, na.rm = TRUE))
+tick   <- xrange * 0.02
+stat.test$x_bracket <- xmax + xrange * 0.08 * stat.test$rank
+# --- base ridge plot ---
+p <- RidgePlot(
+    CD4T,
+    features = feature,
+    group.by = "Condition1"
+) +
+    theme(legend.position = "none")
+
+# Transparency and ridge spacing
+p$layers[[1]]$aes_params$alpha <- 0.75
+p$layers[[1]]$geom_params$scale <- 1.25
+
+# Transparent boxplots
+p <- p +
+    geom_boxplot(
+        width = 0.15,
+        outlier.shape = NA,
+        alpha = 0.3
+    )
+# --- add vertical brackets ---
+for (i in seq_len(nrow(stat.test))) {
+    s <- stat.test[i, ]
+    
+    p <- p +
+        annotate(
+            "segment",
+            x = s$x_bracket,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y2
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y1,
+            yend = s$y1
+        ) +
+        annotate(
+            "segment",
+            x = s$x_bracket - tick,
+            xend = s$x_bracket,
+            y = s$y2,
+            yend = s$y2
+        ) +
+        annotate(
+            "text",
+            x = s$x_bracket + tick,
+            y = (s$y1 + s$y2) / 2,
+            label = s$p.adj.signif,
+            angle = 90,
+            size = 4
+        )
+}
+
+# --- final plot ---
+p +
+    coord_cartesian(
+        xlim = c(
+            min(df$Expression, na.rm = TRUE),
+            max(stat.test$x_bracket) + xrange * 0.1
+        ),
+        clip = "off"
+    ) +
+    theme_classic() +
+    theme(
+        legend.position = "none",
+        plot.margin = margin(5.5, 35, 5.5, 5.5),
+        plot.title = element_text(hjust = 0.5, face = "bold")
+    ) +
+    labs(
+        title = paste0(feature, " Expression Across TCR Conditions in CD4 T Cells"),
+        x = "Normalized Expression",
+        y = NULL
+    )
+```
+
+
+
+
+```{R}
+#Fig S4G-S4H
+library(Seurat)
+library(pheatmap)
+
+# ----------------------------
+# Gene lists (from the figures)
+# ----------------------------
+cd4_genes <- c("FOS","VEGFA","NFKBIA","TGFB1","JUN","GADD45A","SOCS3","BATF","VAV1","TNF","JUNB",
+               "CDKN1A","LCP2","CD69","SOCS1","BATF3","IL2RA","NFKB1","AKT1","RELA","ICOS","STAT5A",
+               "BCL2","IRF4","PFKFB3","CD40LG","HIF1A","ENO1","BHLHE40","FYB1","MAPK3","ACOX1","ADM",
+               "ITGA4","PEX11A","FOSB","TGFBR1","PIK3CA","LDHA","ACSL1","SMAD7","CD3G","MDM2","ITGB1",
+               "MAPK1","HSD17B4","CD247","CD3D","CD3E","MTOR","HK2","SMAD2","RHEB","TNFAIP3","STAT5B",
+               "RPTOR","RASGRP1","ITGAL","SMAD3","TP53","LCK","ZAP70")
+
+cd8_genes <- c("S1PR5","GNLY","CCL5","NFKBIA","GAPDH","IFIT3","TGFB1","JUN","IRF7","KLRD1","HK2",
+               "IFNG","NFKB1","TBX21","IRF1","MYC","TNF","PRF1","SMAD3","STAT1","ISG15","IFIT1","MX1",
+               "RELA","SMAD7","CD69","TGFBR1","XBP1","TNFAIP3","ICOS","CX3CR1","ATF4","CD3E","HSPA5",
+               "LCK","ZAP70","TYROBP","CD40LG","HIF1A","SMAD2","CD28","DDIT3","MCM5","CCND1","FOS",
+               "GZMA","LDHA","MCM2","PGK1","CD247","CCNB1","PKM","GZMK","CD3G","GZMB","HSP90B1","CD3D",
+               "KLRC1")
+
+# Conditions per panel: names = row labels, values = Condition1 levels
+lps_conds <- c("CTR"             = "WT",
+               "LPS+IgG-Control" = "LPS(4hr)+IgG-Control",
+               "LPS+S7/9-Block"  = "LPS(4hr)+S7/9-Block")
+tcr_conds <- c("CTR"             = "WT",
+               "TCR+IgG-Control" = "TCR(24hr)+IgG-Control",
+               "TCR+S7/9-Block"  = "TCR(24hr)+S7/9-Block")
+
+heat_cols <- colorRampPalette(c("royalblue4","white","firebrick3"))(200)
+
+# =====================================================
+# Fig G: CD4 T cells
+# =====================================================
+cd4 <- subset(pbmc, subset = predicted.celltype.l1 == "CD4 T")
+DefaultAssay(cd4) <- "RNA"
+cd4 <- NormalizeData(cd4)
+
+genes <- cd4_genes[cd4_genes %in% rownames(cd4[["RNA"]])]
+message(length(genes), " CD4 genes retained")
+expr_mat <- GetAssayData(cd4, slot = "data")[genes, ]
+meta <- cd4@meta.data
+
+# --- LPS Signaling ---
+avg_expr <- sapply(lps_conds, function(g)
+    Matrix::rowMeans(expr_mat[, meta$Condition1 == g, drop = FALSE])
+)
+colnames(avg_expr) <- names(lps_conds)
+avg_scaled <- t(scale(t(avg_expr)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+pheatmap(
+    t(avg_scaled),
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    color = heat_cols,
+    main = "CD4+ T Key Gene Expression\nLPS Signaling",
+    fontsize_col = 7,
+    fontsize_row = 9,
+    angle_col = 45,
+    border_color = "black",
+    cellwidth = 9,
+    cellheight = 9
+)
+
+# --- TCR Signaling ---
+avg_expr <- sapply(tcr_conds, function(g)
+    Matrix::rowMeans(expr_mat[, meta$Condition1 == g, drop = FALSE])
+)
+colnames(avg_expr) <- names(tcr_conds)
+avg_scaled <- t(scale(t(avg_expr)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+pheatmap(
+    t(avg_scaled),
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    color = heat_cols,
+    main = "CD4+ T Key Gene Expression\nTCR Signaling",
+    fontsize_col = 7,
+    fontsize_row = 9,
+    angle_col = 45,
+    border_color = "black",
+    cellwidth = 9,
+    cellheight = 9
+)
+
+# =====================================================
+# Fig H: CD8 T cells
+# =====================================================
+cd8 <- subset(pbmc, subset = predicted.celltype.l1 == "CD8 T")
+DefaultAssay(cd8) <- "RNA"
+cd8 <- NormalizeData(cd8)
+
+genes <- cd8_genes[cd8_genes %in% rownames(cd8[["RNA"]])]
+message(length(genes), " CD8 genes retained")
+expr_mat <- GetAssayData(cd8, slot = "data")[genes, ]
+meta <- cd8@meta.data
+
+# --- LPS Signaling ---
+avg_expr <- sapply(lps_conds, function(g)
+    Matrix::rowMeans(expr_mat[, meta$Condition1 == g, drop = FALSE])
+)
+colnames(avg_expr) <- names(lps_conds)
+avg_scaled <- t(scale(t(avg_expr)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+pheatmap(
+    t(avg_scaled),
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    color = heat_cols,
+    main = "CD8+ T Key Gene Expression\nLPS Signaling",
+    fontsize_col = 7,
+    fontsize_row = 9,
+    angle_col = 45,
+    border_color = "black",
+    cellwidth = 9,
+    cellheight = 9
+)
+
+# --- TCR Signaling ---
+avg_expr <- sapply(tcr_conds, function(g)
+    Matrix::rowMeans(expr_mat[, meta$Condition1 == g, drop = FALSE])
+)
+colnames(avg_expr) <- names(tcr_conds)
+avg_scaled <- t(scale(t(avg_expr)))
+avg_scaled[is.na(avg_scaled)] <- 0
+
+pheatmap(
+    t(avg_scaled),
+    cluster_rows = TRUE,
+    cluster_cols = TRUE,
+    color = heat_cols,
+    main = "CD8+ T Key Gene Expression\nTCR Signaling",
+    fontsize_col = 7,
+    fontsize_row = 9,
+    angle_col = 45,
+    border_color = "black",
+    cellwidth = 9,
+    cellheight = 9
+)
+```
+Add a new chunk by clicking the *Insert Chunk* button on the toolbar or by pressing *Ctrl+Alt+I*.
+
+When you save the notebook, an HTML file containing the code and output will be saved alongside it (click the *Preview* button or press *Ctrl+Shift+K* to preview the HTML file).
+
+The preview shows you a rendered HTML copy of the contents of the editor. Consequently, unlike *Knit*, *Preview* does not run any R code chunks. Instead, the output of the chunk when it was last run in the editor is displayed.
