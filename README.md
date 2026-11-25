@@ -17,14 +17,14 @@ The processed data deposited on Zenodo are shared under the [Creative Commons At
 ### Codes per figure
 The table below lists the code used to reproduce the analysis for each figure in the manuscript.
 
-| Figure | Description & Dataset | Script |
+| Figure | Description & Dataset <br> (in Broad Institute Single Cell Portal & Zenodo) | Script <br> (in this repository) |
 |---|---|---|
 | Fig. 1 | [what it shows] | `scripts/fig1.R` |
 | Fig. 2 | [what it shows] | `scripts/fig2.R` |
 | Fig. 3 | [what it shows] | `scripts/fig3.R` |
 | **Figure 4** | - Benchmarking of GlycoScope in FFPE tonsil tissues (4A-C) <br>&emsp; - Antibody-only control: `clean_T2_Ab_dataScaleSize.csv` <br>&emsp; - GlycoScope: `clean_T2_both_dataScaleSize.csv` <br>&emsp; - Lectin-only control: `clean_T2_lectin_dataScaleSize.csv` <br> - Application of GlycoScope to FFPE follicular lymphoma TMA (4D-K) <br>&emsp; - 4E: `gly_TMA_df_finalann2.csv` <br>&emsp; - 4H-J: `Fig4_df.csv` <br>&emsp; - 4K: `final_exomics_df.csv`| `Fig4/Final_CV_test.R` <br> `Fig4/Final_test_helper.R` <br><br><br> `Fig4/Fig4_python.ipynb` (4E,K) <br><br><br>`Fig4/Fig4_R.Rmd` (4H-J)|
 | **Figure 5** | Galectin-8L functional readout (protein) <br>&emsp; - 5A-D: `Fig5_df.csv` <br>&emsp; - 5H-I: `df_with_zone2.csv` | `Fig5/Fig5_R.Rmd` (5A-D, I) <br><br><br> `Fig5/Fig5_python.ipynb` (5H) |
-| **Figure 6** | Galectin-8L functional readout (RNA) <br>&emsp; - 6C-D, I-L: `final_exomics_df_withfollicle_20260802.csv` <br>&emsp; - 6E-H: `exomics_batchcorrected-FULL.csv`, `exomicc_metadata_20260709.csv` | `Fig6/Fig6.Rmd` <br> `Fig6/cNMF.ipynb` (for cNMF factorization) |
+| **Figure 6** | Galectin-8L functional readout (RNA) <br>&emsp; - 6C-D, I-L: `final_exomics_df_withfollicle_20260802.csv` <br>&emsp; - 6E-H: `exomics_batchcorrected-FULL.csv`, `exomicc_metadata_20260709.csv` | `Fig6/Fig6.Rmd` (6C-D, I-L) <br> `Fig6/Fig6_RNA.Rmd` (6E-H)<br> `Fig6/cNMF.ipynb` (for cNMF factorization) |
 
 
 
