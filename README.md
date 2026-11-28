@@ -22,7 +22,7 @@ The table below lists the code used to reproduce the analysis for each figure in
 | Figure | Description & Dataset <br> (in Broad Institute Single Cell Portal & Zenodo) | Script <br> (in this repository) |
 |---|---|---|
 | **Figure 1** | - Benchmarking lectins using LiGA arrays and benchmarking GOAT-seq in cell line mixture and gene perturbation CD8 T cell models| `Fig2/updated_Fig3_compiled.Rmd` |
-| **Figure 2** | - GOAT-seq profiling of PBMCs under different immune activations - LPS and TCR stimulation| `Fig2/updated_Fig3_compiled.Rmd` |
+| **Figure 2** | - GOAT-seq profiling of PBMCs under different immune activations - LPS and TCR stimulation| `Fig2/updated_Fig2_compiled.Rmd` |
 | **Figure 3** | - Blocking endogenous Siglec-7 and Siglec-9 receptors in PBMC activation | `Fig3/updated_Fig3_compiled.Rmd` |
 | **Figure 4** | - Benchmarking of GlycoScope in FFPE tonsil tissues (4A-C) <br>&emsp; - Antibody-only control: `clean_T2_Ab_dataScaleSize.csv` <br>&emsp; - GlycoScope: `clean_T2_both_dataScaleSize.csv` <br>&emsp; - Lectin-only control: `clean_T2_lectin_dataScaleSize.csv` <br> - Application of GlycoScope to FFPE follicular lymphoma TMA (4D-K) <br>&emsp; - 4E: `gly_TMA_df_finalann2.csv` <br>&emsp; - 4H-J: `Fig4_df.csv` <br>&emsp; - 4K: `final_exomics_df.csv`| `Fig4/Final_CV_test.R` <br> `Fig4/Final_test_helper.R` <br><br><br> `Fig4/Fig4_python.ipynb` (4E,K) <br><br><br>`Fig4/Fig4_R.Rmd` (4H-J)|
 | **Figure 5** | Galectin-8L functional readout (protein) <br>&emsp; - 5A-D: `Fig5_df.csv` <br>&emsp; - 5H-I: `df_with_zone2.csv` | `Fig5/Fig5_R.Rmd` (5A-D, I) <br><br><br> `Fig5/Fig5_python.ipynb` (5H) |
