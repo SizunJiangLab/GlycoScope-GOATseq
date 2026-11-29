@@ -83,12 +83,15 @@ df_FL_DCSIGN_Bcell <- glycans_celltype_2 %>%
 ```{r}
 df_FL_DCSIGN_filtered <- df_FL_DCSIGN_Bcell %>% 
   filter(DCSIGN > 0)
+#Median DC-SIGNL among FL B cells = 0.1248
+dcsign_median <- median(df_FL_DCSIGN_Bcell$DCSIGN[df_FL_DCSIGN_Bcell$DCSIGN > 0], na.rm = TRUE)
+dcsign_median
 
 ggplot(df_FL_DCSIGN_filtered, aes(x = DCSIGN)) +
   geom_histogram(bins = 50, fill = "white", color = "black") +
-  geom_vline(xintercept =0.124758, color = "black", linetype = "dashed", size = 0.5) + 
-  annotate("rect", xmin = 0, xmax = 0.124758, ymin = 0, ymax = Inf, alpha = 0.3, fill = "#2166AC") +  
-  annotate("rect", xmin = 0.124758, xmax = 1, ymin = 0, ymax = Inf, alpha = 0.3, fill = "#B2182B") +  
+  geom_vline(xintercept =dcsign_median, color = "black", linetype = "dashed", size = 0.5) + 
+  annotate("rect", xmin = 0, xmax = dcsign_median, ymin = 0, ymax = Inf, alpha = 0.3, fill = "#2166AC") +  
+  annotate("rect", xmin = dcsign_median, xmax = 1, ymin = 0, ymax = Inf, alpha = 0.3, fill = "#B2182B") +  
   labs(x = "DCSIGN expression", y = "Number of cells", 
        title = "Histogram of DCSIGN-positive cells") +
   theme_minimal() +
@@ -107,8 +110,8 @@ ggplot(df_FL_DCSIGN_filtered, aes(x = DCSIGN)) +
 ```{r}
 df_FL_DCSIGN_Bcell2 <- df_FL_DCSIGN_Bcell %>%
   mutate(DCSIGN_level = case_when(
-    DCSIGN > 0.058854 ~ "high",   
-    DCSIGN <= 0.058854  ~ "low"    
+    DCSIGN > dcsign_median ~ "high",   
+    DCSIGN <= dcsign_median  ~ "low"    
   ))
 ```
 
