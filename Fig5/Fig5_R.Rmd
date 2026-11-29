@@ -87,12 +87,12 @@ library(dplyr)
 library(ggplot2)
 library(rstatix) 
 
-kruskal_test_result <- kruskal.test(median_expression_z ~ Annotation_general, data = df_Gal8)
+kruskal_test_result <- kruskal.test(mean_expression_z ~ Annotation_general, data = df_Gal8)
 print(kruskal_test_result)
 
 if (kruskal_test_result$p.value < 0.05) {
   pairwise_wilcox_2 <- df_Gal8 %>%
-    pairwise_wilcox_test(median_expression_z ~ Annotation_general, p.adjust.method = "BH")
+    pairwise_wilcox_test(mean_expression_z ~ Annotation_general, p.adjust.method = "BH")
   print(pairwise_wilcox_2)
 }
 ```
@@ -232,7 +232,7 @@ ggplot(heatmap_data, aes(x = Annotation_B, y = "Galectin8")) +
 -----------------------------------------------------------------
 #Fig.5I/SFig.7B-C - Distance from Gal8L mantle-marginal zone rim
 ```{r}
-inout_df <- read.csv("/.../df_with_zone2.csv")
+inout_df <- read.csv("/.../Fig5_df.csv")
 ```
 
 #Proportion of annotation_A to all annotations within each step
@@ -437,7 +437,7 @@ summary_df <- left_join(tcell_props, bcell_gal8, by = "Step_adjusted")
 
 # Filter out steps -13, -14, -15
 summary_df_filtered <- summary_df %>%
-  filter(!Step_adjusted %in% c(-13, -14, -15))
+  filter(!is.na(Step_adjusted))
 
 # Correlation
 cor_test <- cor.test(summary_df_filtered$Proportion_Pos, 
@@ -450,7 +450,7 @@ ggplot(summary_df_filtered, aes(x = Mean_Gal8, y = Proportion_Pos)) +
   geom_point(aes(fill = Step_adjusted), shape = 21, size = 3, alpha = 0.9, color = "black") +
   geom_smooth(method = "lm", se = TRUE, color = "black", linetype = "dashed") +
   scale_fill_gradient(low = "white", high = "#1a4a8a",
-                      limits = c(-12, -1),
+                      limits = c(-15, 0),
                       name = "Step") +
   theme_minimal(base_size = 10) +
   annotate("text",
@@ -504,7 +504,7 @@ tcell_props_combined <- bind_rows(lapply(marker_list, function(m) {
 
 # Merge with Galectin8 and filter steps
 summary_df_combined <- left_join(tcell_props_combined, bcell_gal8, by = "Step_adjusted") %>%
-  filter(!Step_adjusted %in% c(-13, -14, -15))
+  filter(!is.na(Step_adjusted))
 
 # Single combined correlation
 cor_test <- cor.test(summary_df_combined$Proportion_Pos,
@@ -516,7 +516,7 @@ ggplot(summary_df_combined, aes(x = Mean_Gal8, y = Proportion_Pos)) +
   geom_point(aes(fill = Step_adjusted), shape = 21, size = 3, alpha = 0.9, color = "black") +
   geom_smooth(method = "lm", se = TRUE, color = "black", linetype = "dashed") +
   scale_fill_gradient(low = "white", high = "#1a4a8a",
-                      limits = c(-12, -1), name = "Step") +
+                      limits = c(-15, 0), name = "Step") +
   annotate("text",
            x = max(summary_df_combined$Mean_Gal8, na.rm = TRUE),
            y = min(summary_df_combined$Proportion_Pos, na.rm = TRUE),
@@ -565,7 +565,7 @@ tcell_props_combined <- bind_rows(lapply(marker_list, function(m) {
 
 # Merge with BCL2
 summary_df_combined <- left_join(tcell_props_combined, bcell_bcl2, by = "Step_adjusted") %>%
-  filter(!Step_adjusted %in% c(-13, -14, -15))
+  filter(!is.na(Step_adjusted))
 
 # Correlation for each marker
 cor_labels <- summary_df_combined %>%
@@ -581,7 +581,7 @@ ggplot(summary_df_combined, aes(x = Mean_BCL2, y = Proportion_Pos)) +
   geom_point(aes(fill = Step_adjusted, shape = Marker), size = 3, alpha = 0.9, color = "black") +
   geom_smooth(method = "lm", se = TRUE, color = "black", linetype = "dashed") +
   scale_fill_gradient(low = "white", high = "#1a4a8a",
-                      limits = c(-12, -1), name = "Step") +
+                      limits = c(-15, 0), name = "Step") +
   scale_shape_manual(values = c("PD1" = 21, "Tox12" = 24)) +
   annotate("text",
            x = max(summary_df_combined$Mean_BCL2, na.rm = TRUE),
