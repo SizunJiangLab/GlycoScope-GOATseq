@@ -1,0 +1,249 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you execute code within the notebook, the results appear beneath the code. 
+
+Try executing this chunk by clicking the *Run* button within the chunk or by placing your cursor inside it and pressing *Ctrl+Shift+Enter*. 
+
+```{r}
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+options(Seurat.object.assay.calcn = TRUE)
+cDNA_seurat <- readRDS("~/Trial34/combined_FL.rds")
+```
+
+
+
+```{r}
+#Fig S6H
+DimPlot(cDNA_seurat, group.by = "Donor")
+```
+
+
+```{r}
+#Fig S6I
+DimPlot(cDNA_seurat, group.by = "celltype")
+```
+
+
+
+```{r}
+#Fig S6J
+library(Seurat)
+library(ggplot2)
+
+# Genes in the order shown, top to bottom
+genes <- c(
+  "CD8A", "CD3D", "TRBC1",
+  "TYROBP", "S100A9", "S100A8", "CXCL8", "IL1B", "LYZ",
+  "FCRL3", "FCRL2",
+  "RPL36A", "H2AZ1", "H3-3A",
+  "CCNB1", "TOP2A", "MKI67",
+  "RPS28", "RPL39",
+  "IL32", "IFI44L", "XAF1", "ISG15",
+  "FCRLB", "POU2AF1", "AICDA", "IGHG1", "MZB1", "JCHAIN",
+  "MAF", "PDCD1", "CXCL13", "HOPX",
+  "RPL6", "MALAT1",
+  "PCNA", "STMN1", "PCLAF",
+  "ICOS", "TNFAIP3", "IL7R",
+  "MME", "BCL2A1", "BCL6", "BCL2", "MS4A1"
+)
+
+# Report and drop any genes not in the object
+missing <- setdiff(genes, rownames(cDNA_seurat))
+if (length(missing) > 0) message("Not found: ", paste(missing, collapse = ", "))
+genes <- intersect(genes, rownames(cDNA_seurat))
+
+# Optional: set the cell type order along the x-axis
+# cDNA_seurat$celltype <- factor(cDNA_seurat$celltype, levels = c("Malignant 1", "Malignant 2", ...))
+
+p <- DotPlot(
+  cDNA_seurat,
+  features  = rev(genes),      # reversed so the first gene ends up at the top
+  group.by  = "celltype",
+  dot.scale = 6,
+  scale     = TRUE
+) +
+  coord_flip() +
+  scale_colour_gradientn(
+    colours = c("#D9D9D3", "#C9A79A", "#A0523D", "#6B1A1A"),
+    name    = "Avg.\nExpression"
+  ) +
+  guides(size = guide_legend(title = "%\nExpressed", order = 1),
+         colour = guide_colourbar(order = 2)) +
+  theme_classic() +
+  theme(
+    axis.text.y  = element_text(face = "italic", size = 10, colour = "black"),
+    axis.text.x  = element_text(angle = 60, hjust = 1, vjust = 1, size = 10, colour = "black"),
+    axis.title   = element_blank(),
+    legend.title = element_text(face = "bold", hjust = 0.5)
+  )
+
+p
+
+ggsave("celltype_dotplot.pdf", p, width = 7, height = 11)
+```
+
+
+
+
+
+```{R}
+#Fig S6M
+Idents(cDNA_seurat)<-"celltype"
+cDNA_subset<- subset(cDNA_seurat, idents = c("malignant1","malignant2","malignant3","malignant4"))
+DCSIGNcells <- subset(
+    cDNA_subset,
+    subset = `ADT_DCSIGN-ligand` > 2
+)
+
+cDNA_subset$DCSIGNligandlevel <- ifelse(rownames(cDNA_subset@meta.data) %in% (rownames(DCSIGNcells@meta.data)), "high", "low")
+table(cDNA_subset$DCSIGNligandlevel)
+
+Idents(cDNA_subset)<- "Condition"
+cDNA_seurat_subset <- cDNA_subset
+Idents(cDNA_seurat_subset)<- cDNA_seurat_subset@meta.data$DCSIGNligandlevel
+
+DefaultAssay(cDNA_seurat_subset)<-"RNA"
+dcsign.de.markers <- FindMarkers(cDNA_seurat_subset, ident.1 = "high", ident.2 = "low")
+library(EnhancedVolcano)
+EnhancedVolcano(dcsign.de.markers , 
+                rownames(dcsign.de.markers),
+                x ="avg_log2FC", 
+                y ="p_val_adj",pCutoff = 0.05,
+    FCcutoff = 0.5,
+    pointSize = 3.0)
+
+
+#filtered_genes <- dcsign.de.markers[
+#  dcsign.de.markers$p_val_adj < 0.05 & (dcsign.de.markers$avg_log2FC) < -0.5, 
+#]
+filtered_genes<- dcsign.de.markers
+ranked_genes <- filtered_genes %>%
+  arrange(desc(avg_log2FC))
+# Convert to a named vector for GSEA (names = genes, values = log2FC)
+ranked_gene_list <- ranked_genes$avg_log2FC
+names(ranked_gene_list) <- rownames(ranked_genes)
+
+library(fgsea)
+library(Seurat)
+library(dplyr)
+library(tidyr)
+library(fgsea)
+library(pheatmap)
+library(msigdbr)
+
+m_df1 <- msigdbr(species = "Homo sapiens", category = "H", subcategory = NA)
+m_df2 <- msigdbr(species = "Homo sapiens", category = "C5", subcategory = "BP")
+m_df3 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:REACTOME")
+m_df4 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:KEGG")
+m_df5 <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:BIOCARTA")
+#here I am concatenating a bunch of lists of interest
+m_df <- rbind(m_df1,m_df2)
+fgsea_sets <- m_df %>%
+  split(x = .$gene_symbol, f = .$gs_name)
+reactome_list<-fgsea_sets
+#reactome_gsets <- msigdbr(species = "Homo sapiens", category = "H")
+
+# Convert gene sets to a list for fgsea
+#reactome_list <- split(reactome_gsets$gene_symbol, reactome_gsets$gs_name)
+
+#names(reactome_list) <- gsub("HALLMARK_", "", names(reactome_list))
+
+# Check results
+head(names(reactome_list))
+
+# Run GSEA
+gsea_results <- fgsea(
+  pathways = reactome_list,
+  stats = ranked_gene_list,
+  minSize = 20,
+  maxSize = 500,
+  nperm = 1000  # Number of permutations
+)
+
+# View results
+head(gsea_results)
+
+gsea_results <- gsea_results %>%
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+
+
+library(dplyr)
+library(ggplot2)
+library(viridis)
+
+library(dplyr)
+library(ggplot2)
+library(RColorBrewer)  # for the RdBu palette
+
+# 1. Filter for padj < 0.05, order by NES, and lock in factor levels
+sig_results <- gsea_results %>%
+  filter(padj < 0.05) %>%
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+# 2. Plot only significant pathways with an RdBu color scale
+ggplot(sig_results, aes(x = NES, y = pathway)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +
+  geom_point(aes(size = -log10(padj), color = NES),
+             alpha = 0.8) +
+  scale_size_continuous(name = "-log10(padj)", range = c(3, 12)) +
+  scale_color_distiller(palette = "RdBu", direction = 1, name = "NES") +
+  labs(
+    title = "Significant GSEA Pathways (FDR < 0.05)",
+    x = "Normalized Enrichment Score (NES)",
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+    axis.text.y = element_text(size = 11),
+    axis.text.x = element_text(size = 11)
+  )
+
+#plot top 10 
+# 2. grab top 10 up and top 10 down
+top_up <- sig_results %>%
+  arrange(desc(NES)) %>%
+  slice_head(n = 10)
+
+top_down <- sig_results %>%
+  arrange(NES) %>%
+  slice_head(n = 10)
+
+# 3. combine, drop duplicates, order by NES, and lock factor levels
+plot_data <- bind_rows(top_down, top_up) %>%
+  distinct(pathway, .keep_all = TRUE) %>%   # ← drop duplicates, keep first occurrence
+  arrange(NES) %>%
+  mutate(pathway = factor(pathway, levels = pathway))
+
+
+# 4. same plot as before, but using plot_data
+ggplot(plot_data, aes(x = NES, y = pathway)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +
+  geom_point(aes(size = -log10(padj), color = NES), alpha = 0.8) +
+  scale_size_continuous(name = "-log10(padj)", range = c(3, 12)) +
+  scale_color_distiller(palette = "RdBu", direction = 1, name = "NES") +
+  labs(
+    title = "Top 10 Down- and Up-regulated GSEA Pathways (FDR < 0.05)",
+    x = "Normalized Enrichment Score (NES)",
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+    axis.text.y = element_text(size = 11),
+    axis.text.x = element_text(size = 11)
+  )
+```
+Add a new chunk by clicking the *Insert Chunk* button on the toolbar or by pressing *Ctrl+Alt+I*.
+
+When you save the notebook, an HTML file containing the code and output will be saved alongside it (click the *Preview* button or press *Ctrl+Shift+K* to preview the HTML file).
+
+The preview shows you a rendered HTML copy of the contents of the editor. Consequently, unlike *Knit*, *Preview* does not run any R code chunks. Instead, the output of the chunk when it was last run in the editor is displayed.
