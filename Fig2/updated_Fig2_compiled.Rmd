@@ -113,7 +113,70 @@ p +
 ```
 
 
+```{r}
+#Fig 2E
+# =====================================================
+# Siglec15 vs Siglec9 2D density contour plot (CD4 T cells)
+# =====================================================
 
+# --- 1. Subset to CD4 T cells under TCR (24 hr) ---
+DefaultAssay(pbmc) <- "ADT"
+cd4_tcr <- subset(pbmc, subset = predicted.celltype.l1 == "CD4 T" & Condition1 == "TCR(24hr)")
+
+# --- 2. Compute geometric mean & define Siglec15 High/Low ---
+siglec15_vals <- FetchData(cd4_tcr, vars = "Siglec15-ligand")[, 1]
+siglec15_vals[siglec15_vals <= 0] <- 1e-6
+geo15_mean <- exp(mean(log(siglec15_vals), na.rm = TRUE))
+cd4_tcr$Siglec15_group <- ifelse(siglec15_vals > geo15_mean, "High", "Low")
+
+# --- 3. Compute Siglec9 values for the same cells ---
+siglec9_vals <- FetchData(cd4_tcr, vars = "Siglec9-ligand")[, 1]
+siglec9_vals[siglec9_vals <= 0] <- 1e-6
+geo9_mean <- exp(mean(log(siglec9_vals), na.rm = TRUE))
+cd4_tcr$Siglec9_group <- ifelse(siglec9_vals > geo9_mean, "High", "Low")
+
+# --- 4. Combine both Siglec groups into one 4-way factor ---
+cd4_tcr$combined_status <- paste0("S15_", cd4_tcr$Siglec15_group,
+                                  "_S9_",  cd4_tcr$Siglec9_group)
+cd4_tcr$combined_status <- factor(cd4_tcr$combined_status,
+  levels = c("S15_High_S9_High", "S15_High_S9_Low",
+             "S15_Low_S9_High", "S15_Low_S9_Low"))
+
+# --- 5. Extract ADT expression data for plotting ---
+expr_df <- FetchData(cd4_tcr, vars = c("Siglec15-ligand", "Siglec9-ligand", "combined_status"))
+colnames(expr_df) <- c("Siglec15", "Siglec9", "combined_status")
+
+# --- 6. Plot contour (overlay) ---
+library(ggplot2)
+
+ggplot(expr_df, aes(x = Siglec15, y = Siglec9, color = combined_status)) +
+  stat_density_2d(
+    geom = "density_2d",
+    contour_var = "ndensity",
+    size = 0.7,
+    alpha = 0.9
+  ) +
+  geom_point(aes(color = combined_status), alpha = 0.25, size = 0.8) +
+  scale_color_manual(values = c(
+    "S15_High_S9_High" = "#E74C3C",
+    "S15_High_S9_Low"  = "#F39C12",
+    "S15_Low_S9_High"  = "#3498DB",
+    "S15_Low_S9_Low"   = "#7F8C8D"
+  )) +
+  theme_classic(base_size = 15) +
+  labs(
+    title = "CD4 T cells (TCR 24 hr): Siglec15 vs Siglec9 Expression Density",
+    x = "Siglec15-ligand (ADT)",
+    y = "Siglec9-ligand (ADT)",
+    color = "Siglec15 × Siglec9 group"
+  ) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+    legend.position = "right",
+    axis.text = element_text(size = 12),
+    axis.title = element_text(size = 14)
+  )
+```
 
 
 ```{r}
