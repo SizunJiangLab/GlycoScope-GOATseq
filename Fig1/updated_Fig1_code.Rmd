@@ -378,12 +378,12 @@ cDNA_seurat<-subset(cDNA_seurat, subset = celltype %in% c("ASPC1_Sia_2","ASPC1_W
 violin_plot <- VlnPlot(
     cDNA_seurat, 
     features = "Siglec7-ligand"
-    , pt.size=0, group.by = "orig.id") +
+    , pt.size=0, group.by = "celltype") +
     ggtitle("Siglec7-ligand")  + # Minimal theme for cleaner look
     theme(
         text = element_text(family = "Arial"), # Set font to Arial
     )+ylim(-2,7)+geom_boxplot()+geom_signif(
-        comparisons = list(c("ASPC1", "ASPC1+Sialidase"),c("PANC1", "PANC1+Sialidase"),c("H6C7", "H6C7+Sialidase")),
+        comparisons = list(c("ASPC1_WT2", "ASPC1_Sia_2"),c("H6C7_WT2", "H6C7_Sia_2")),
         map_signif_level = TRUE
     )
 
@@ -391,24 +391,24 @@ violin_plot <- VlnPlot(
 violin_plot <- VlnPlot(
     cDNA_seurat, 
     features = "Siglec9-ligand"
-    , pt.size=0, group.by = "orig.id") +
+    , pt.size=0, group.by = "celltype") +
     ggtitle("Siglec9-ligand")  + # Minimal theme for cleaner look
     theme(
         text = element_text(family = "Arial"), # Set font to Arial
     )+ylim(-2,10)+geom_boxplot()+geom_signif(
-        comparisons = list(c("ASPC1", "ASPC1+Sialidase"),c("PANC1", "PANC1+Sialidase"),c("H6C7", "H6C7+Sialidase")),
+        comparisons = list(c("ASPC1_WT2", "ASPC1_Sia_2"),c("H6C7_WT2", "H6C7_Sia_2")),
         map_signif_level = TRUE
     )
 # Generate the ridge plot
 violin_plot <- VlnPlot(
     cDNA_seurat, 
     features = "Siglec15-ligand"
-    , pt.size=0, group.by = "orig.id") +
+    , pt.size=0, group.by = "celltype") +
     ggtitle("Siglec15-ligand")  + # Minimal theme for cleaner look
     theme(
         text = element_text(family = "Arial"), # Set font to Arial
     )+ylim(-2,7)+geom_boxplot()+geom_signif(
-        comparisons = list(c("ASPC1", "ASPC1+Sialidase"),c("PANC1", "PANC1+Sialidase"),c("H6C7", "H6C7+Sialidase")),
+        comparisons = list(c("ASPC1_WT2", "ASPC1_Sia_2"),c("H6C7_WT2", "H6C7_Sia_2")),
         map_signif_level = TRUE
     )
 ```
