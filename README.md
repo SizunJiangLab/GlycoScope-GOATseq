@@ -7,11 +7,10 @@ Glycans regulate multiple physiological processes, including immune recognition 
 
 
 ## Copyright & License
-The accompanying publication is distributed under the [Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International (CC BY-NC-ND 4.0)](https://creativecommons.org/licenses/by-nc-nd/4.0/) license.
+The accompanying publication and raw data deposited in Zenodo is distributed under the [Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International (CC BY-NC-ND 4.0)](https://creativecommons.org/licenses/by-nc-nd/4.0/) license.
 
 The software code in this repository is provided for **non-commercial academic research purposes only**. Any commercial use, including but not limited to incorporation into commercial products, services, or clinical diagnostic tools, requires prior written approval from the corresponding authors. See the [LICENSE](https://github.com/Stephanieyiu/GlycoScope-GOATseq/blob/main/LICENSE) file for full terms.
 
-The processed data deposited on Zenodo are shared under the [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by-nc-nd/4.0/) license.
 
 
 
